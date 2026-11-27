@@ -209,12 +209,10 @@ export function FetumojiModel({
     skinShaderUniforms.current.uSssStrength.value = config.sssStrength
     skinShaderUniforms.current.uMicroMix.value = config.skinNormalScale
     const baseRose = new THREE.Color('#ff6080')
-    if (config.bgMode !== 'transparent') {
-      const bg = new THREE.Color(config.bgColor)
-      baseRose.lerp(bg, 0.22)
-    }
+    const bg = new THREE.Color(config.bgColor)
+    baseRose.lerp(bg, 0.22)
     skinShaderUniforms.current.uSssTint.value.copy(baseRose)
-  }, [config.sssStrength, config.skinNormalScale, config.bgColor, config.bgMode])
+  }, [config.sssStrength, config.skinNormalScale, config.bgColor])
 
   // Crisp one-shot anime/cartoon pop when switching expressions, then settle completely still!
   useEffect(() => {
@@ -575,7 +573,11 @@ export function FetumojiModel({
       if (obj.name.startsWith('Acc_')) {
         groups[obj.name] = obj
       }
-      if (obj.name.startsWith('EarHoop') || obj.name.startsWith('EditorialDisc')) {
+      if (
+        obj.name.startsWith('EarHoop') ||
+        obj.name.startsWith('EditorialDiscInlay') ||
+        obj.name.startsWith('EditorialDiscRim')
+      ) {
         danglers.push(obj)
       }
       if ((obj as THREE.Mesh).isMesh) {

@@ -45,19 +45,17 @@ interface TurntableState {
 }
 
 /**
- * Unified Camera Rig + High-Res Die-Cut Sticker & 360° Turntable Video Exporter
+ * Unified Camera Rig + High-Res Transparent PNG / Die-Cut Sticker & 360° Turntable Video Exporter
  */
 function CameraAndExportRig({
   cameraView,
   cameraViewTrigger,
   bgColor,
-  bgMode,
   onRegisterExporter,
 }: {
   cameraView: CameraAnglePreset
   cameraViewTrigger: number
   bgColor: string
-  bgMode: MemojiConfig['bgMode']
   onRegisterExporter: (exporter: SceneExporter) => void
 }) {
   const controlsRef = useRef<OrbitControlsImpl>(null)
@@ -68,15 +66,15 @@ function CameraAndExportRig({
   useEffect(() => {
     if (cameraViewTrigger === 0) return
     if (cameraView === 'front') {
-      animGoalRef.current = new THREE.Vector3(0.0, 0.04, 4.38)
+      animGoalRef.current = new THREE.Vector3(0.0, -0.06, 4.62)
     } else if (cameraView === 'threeQuarter') {
-      animGoalRef.current = new THREE.Vector3(1.16, 0.14, 4.22)
+      animGoalRef.current = new THREE.Vector3(1.18, 0.02, 4.46)
     } else if (cameraView === 'back') {
-      animGoalRef.current = new THREE.Vector3(1.48, 0.28, -4.12)
+      animGoalRef.current = new THREE.Vector3(1.5, 0.18, -4.35)
     }
   }, [cameraView, cameraViewTrigger])
 
-  // Register 2x Hi-Res PNG / Die-Cut Outline Sticker & 360° Turntable Video exporters
+  // Register 2x Hi-Res Transparent PNG / Die-Cut Outline Sticker & 360° Turntable Video exporters
   useEffect(() => {
     const exporter: SceneExporter = {
       exportPng: async (opts) => {
@@ -139,11 +137,11 @@ function CameraAndExportRig({
 
           const prevBg = scene.background
           const prevClearAlpha = gl.getClearAlpha()
-          const fillHex = opts?.bgColor ?? (bgMode === 'transparent' ? '#f2f3f7' : bgColor)
+          const fillHex = opts?.bgColor ?? bgColor
           scene.background = new THREE.Color(fillHex)
           gl.setClearAlpha(1)
 
-          const radius = Math.hypot(camera.position.x, camera.position.z) || 4.35
+          const radius = Math.hypot(camera.position.x, camera.position.z) || 4.55
           const startAngle = Math.atan2(camera.position.x, camera.position.z)
           const height = camera.position.y
 
@@ -178,15 +176,13 @@ function CameraAndExportRig({
       },
     }
     onRegisterExporter(exporter)
-  }, [gl, scene, camera, bgColor, bgMode, onRegisterExporter])
+  }, [gl, scene, camera, bgColor, onRegisterExporter])
 
   useFrame((_, delta) => {
-    // Active 360° Turntable smooth orbit recording
     const tt = turntableRef.current
     if (tt && tt.active && controlsRef.current) {
       const elapsed = performance.now() - tt.startTime
       const t = Math.min(1, elapsed / tt.durationMs)
-      // Smooth ease-in-out full 360° orbit returning seamlessly to start angle!
       const ease = t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2
       const angle = tt.startAngle + ease * Math.PI * 2
       camera.position.set(
@@ -217,13 +213,13 @@ function CameraAndExportRig({
   return (
     <OrbitControls
       ref={controlsRef}
-      target={[0, 0.04, 0]}
+      target={[0, -0.18, 0]}
       enablePan={false}
       enableZoom={true}
       enableDamping={true}
       dampingFactor={0.07}
-      minDistance={2.5}
-      maxDistance={5.4}
+      minDistance={2.6}
+      maxDistance={5.8}
       minPolarAngle={Math.PI * 0.18}
       maxPolarAngle={Math.PI * 0.82}
       onStart={() => {
@@ -234,23 +230,21 @@ function CameraAndExportRig({
 }
 
 /**
- * Dynamic Background-Aware Studio Lighting Rig:
- * Realistically bounces the user's chosen background color onto the skin's chin, cheeks,
- * ears, and rim silhouette — plus 8 distinct studio lighting moods!
+ * 5 Sharply Differentiated Studio Lighting Moods + Dynamic Background Bounce:
+ * - Apple: Clean bright Keynote porcelain studio
+ * - Golden: Warm sunset amber key & rose-gold bounce
+ * - Neon: Intense magenta + cyan cyberpunk club cross-light
+ * - Rim: Moody low-front editorial portrait with blazing electric cyan + rose silhouette rims
+ * - Noir: Dramatic high-contrast chiaroscuro film-noir raking key & deep shadow half-face
  */
 function StudioLights({
   lighting,
   bgColor,
-  bgMode,
 }: {
   lighting: MemojiConfig['lighting']
   bgColor: string
-  bgMode: MemojiConfig['bgMode']
 }) {
   const { bgTint, bgBounceStrength } = useMemo(() => {
-    if (bgMode === 'transparent') {
-      return { bgTint: '#e2e8f0', bgBounceStrength: 0.35 }
-    }
     const c = new THREE.Color(bgColor)
     const hsl = { h: 0, s: 0, l: 0 }
     c.getHSL(hsl)
@@ -259,9 +253,16 @@ function StudioLights({
       Math.min(1, hsl.s * 0.95),
       Math.max(0.28, Math.min(0.82, hsl.l))
     )
-    const strength = 0.45 + hsl.s * 0.72
+    const moodScale: Record<MemojiConfig['lighting'], number> = {
+      apple: 1.0,
+      warm: 0.72,
+      rim: 0.32,
+      neon: 0.26,
+      noir: 0.12,
+    }
+    const strength = (0.42 + hsl.s * 0.74) * moodScale[lighting]
     return { bgTint: `#${bounce.getHexString()}`, bgBounceStrength: strength }
-  }, [bgColor, bgMode])
+  }, [bgColor, lighting])
 
   const shadowProps = {
     castShadow: true,
@@ -278,11 +279,23 @@ function StudioLights({
 
   return (
     <>
-      {/* REAL-TIME BACKGROUND COLOR BOUNCE ON SKIN (chin/cheeks/ears/rim wrap!) */}
-      <hemisphereLight args={['#ffffff', bgTint, 0.38 + bgBounceStrength * 0.34]} />
+      {/* Mood-calibrated Background Color Bounce on chin/cheeks/ears/rim */}
+      <hemisphereLight
+        args={[
+          lighting === 'noir' ? '#cbd5e1' : lighting === 'warm' ? '#fff2de' : '#ffffff',
+          bgTint,
+          lighting === 'noir'
+            ? 0.08
+            : lighting === 'neon'
+              ? 0.14
+              : lighting === 'rim'
+                ? 0.18
+                : 0.34 + bgBounceStrength * 0.32,
+        ]}
+      />
       <directionalLight
         position={[-2.6, -1.6, 1.4]}
-        intensity={0.42 * bgBounceStrength}
+        intensity={0.44 * bgBounceStrength}
         color={bgTint}
       />
       <directionalLight
@@ -294,75 +307,46 @@ function StudioLights({
       {lighting === 'apple' && (
         <>
           <ambientLight intensity={0.28} />
-          <directionalLight position={[2.8, 3.6, 4.2]} intensity={1.78} color="#fffbf5" {...shadowProps} />
-          <directionalLight position={[-3.2, 1.2, 2.2]} intensity={0.58} color="#e6f0ff" />
+          <directionalLight position={[2.8, 3.6, 4.2]} intensity={1.82} color="#fffbf5" {...shadowProps} />
+          <directionalLight position={[-3.2, 1.2, 2.2]} intensity={0.62} color="#e6f0ff" />
           <directionalLight position={[0.0, 2.4, -4.0]} intensity={1.15} color="#ffffff" />
-        </>
-      )}
-
-      {lighting === 'softbox' && (
-        <>
-          <ambientLight intensity={0.44} />
-          <directionalLight position={[1.4, 4.2, 4.8]} intensity={1.38} color="#ffffff" {...shadowProps} />
-          <directionalLight position={[-3.4, 2.0, 3.0]} intensity={0.82} color="#f5f8ff" />
-          <directionalLight position={[3.2, -0.5, 2.6]} intensity={0.52} color="#fff6f0" />
-          <directionalLight position={[0.0, 2.2, -3.6]} intensity={0.78} color="#eef4ff" />
-        </>
-      )}
-
-      {lighting === 'anime' && (
-        <>
-          <ambientLight intensity={0.34} />
-          <directionalLight position={[3.6, 3.2, 3.4]} intensity={2.15} color="#fff7ed" {...shadowProps} />
-          <directionalLight position={[-3.4, 0.4, 1.8]} intensity={0.62} color="#c4b5fd" />
-          <directionalLight position={[-1.6, 2.8, -3.6]} intensity={1.95} color="#67e8f9" />
-          <directionalLight position={[2.4, 2.2, -3.2]} intensity={1.45} color="#fda4af" />
         </>
       )}
 
       {lighting === 'warm' && (
         <>
-          <ambientLight intensity={0.26} color="#fff0df" />
-          <directionalLight position={[3.8, 2.6, 3.6]} intensity={2.0} color="#ffd09b" {...shadowProps} />
-          <directionalLight position={[-3.2, 1.4, 2.0]} intensity={0.68} color="#ffb4c8" />
-          <directionalLight position={[0.0, 2.0, -3.8]} intensity={1.25} color="#ffe4b5" />
-        </>
-      )}
-
-      {lighting === 'pastel' && (
-        <>
-          <ambientLight intensity={0.38} color="#fdf4ff" />
-          <directionalLight position={[2.6, 3.4, 4.0]} intensity={1.55} color="#fff5fa" {...shadowProps} />
-          <directionalLight position={[-3.4, 1.6, 2.4]} intensity={0.95} color="#bae6fd" />
-          <directionalLight position={[2.4, -0.8, 2.2]} intensity={0.68} color="#fbcfe8" />
-          <directionalLight position={[0.0, 2.6, -3.6]} intensity={1.1} color="#ddd6fe" />
+          <ambientLight intensity={0.22} color="#ffe0bd" />
+          <directionalLight position={[4.0, 2.2, 3.2]} intensity={2.55} color="#ffad52" {...shadowProps} />
+          <directionalLight position={[-3.4, 0.8, 1.8]} intensity={0.88} color="#ff7ca3" />
+          <directionalLight position={[0.2, 2.2, -3.8]} intensity={1.75} color="#ffd57a" />
         </>
       )}
 
       {lighting === 'neon' && (
         <>
-          <ambientLight intensity={0.18} color="#281d48" />
-          <directionalLight position={[2.2, 3.0, 4.0]} intensity={1.18} color="#ffffff" {...shadowProps} />
-          <pointLight position={[-3.2, 1.2, 2.6]} intensity={9.5} color="#ff3c9b" distance={10} />
-          <pointLight position={[3.2, 0.8, 2.2]} intensity={9.5} color="#00e0ff" distance={10} />
-          <directionalLight position={[0, 2.4, -3.6]} intensity={1.7} color="#a855f7" />
+          <ambientLight intensity={0.1} color="#1e1b4b" />
+          <directionalLight position={[0.8, 2.8, 3.8]} intensity={0.62} color="#f5f3ff" {...shadowProps} />
+          <pointLight position={[-3.0, 1.1, 2.4]} intensity={16.5} color="#ff1e8e" distance={11} />
+          <pointLight position={[3.0, 0.7, 2.2]} intensity={16.5} color="#00f0ff" distance={11} />
+          <directionalLight position={[0, 2.6, -3.4]} intensity={2.45} color="#a855f7" />
         </>
       )}
 
       {lighting === 'rim' && (
         <>
-          <ambientLight intensity={0.14} />
-          <directionalLight position={[2.4, 2.6, 3.8]} intensity={1.42} color="#f5f8ff" {...shadowProps} />
-          <directionalLight position={[-3.4, 2.4, -2.8]} intensity={2.45} color="#7dd3fc" />
-          <directionalLight position={[3.4, 1.2, -2.6]} intensity={2.05} color="#fda4af" />
+          <ambientLight intensity={0.07} color="#0f172a" />
+          <directionalLight position={[1.4, 2.0, 3.8]} intensity={0.68} color="#e2e8f0" {...shadowProps} />
+          <directionalLight position={[-3.6, 2.4, -2.5]} intensity={3.35} color="#38bdf8" />
+          <directionalLight position={[3.6, 1.2, -2.5]} intensity={2.95} color="#fb7185" />
+          <directionalLight position={[0.0, -2.2, -2.8]} intensity={1.1} color="#c084fc" />
         </>
       )}
 
       {lighting === 'noir' && (
         <>
-          <ambientLight intensity={0.08} />
-          <directionalLight position={[4.2, 3.4, 2.8]} intensity={2.35} color="#ffffff" {...shadowProps} />
-          <directionalLight position={[-3.4, 0.2, -2.6]} intensity={1.55} color="#94a3b8" />
+          <ambientLight intensity={0.025} color="#0b0f19" />
+          <directionalLight position={[4.8, 2.6, 1.3]} intensity={3.25} color="#ffffff" {...shadowProps} />
+          <directionalLight position={[-3.8, 0.9, -2.9]} intensity={1.85} color="#cbd5e1" />
         </>
       )}
     </>
@@ -383,35 +367,92 @@ export function MemojiScene({
   liveHeadRef,
   onRegisterExporter,
 }: MemojiSceneProps) {
-  // Gently debounce Environment cubemap tint (90ms) so dragging color wheel stays locked 60-120fps!
   const [envBg, setEnvBg] = useState(config.bgColor)
   useEffect(() => {
     const id = window.setTimeout(() => {
-      setEnvBg(config.bgMode === 'transparent' ? '#eef2f6' : config.bgColor)
+      setEnvBg(config.bgColor)
     }, 90)
     return () => window.clearTimeout(id)
-  }, [config.bgColor, config.bgMode])
+  }, [config.bgColor])
+
+  const envMood = useMemo(() => {
+    if (config.lighting === 'noir') {
+      return {
+        overhead: 0.16,
+        overheadColor: '#d4dce8',
+        sideL: 0.25,
+        sideLColor: '#1e293b',
+        sideR: 0.35,
+        sideRColor: '#64748b',
+        ring: 1.4,
+        ringColor: '#cbd5e1',
+      }
+    }
+    if (config.lighting === 'neon') {
+      return {
+        overhead: 0.35,
+        overheadColor: '#a855f7',
+        sideL: 3.4,
+        sideLColor: '#ff1e8e',
+        sideR: 3.4,
+        sideRColor: '#00f0ff',
+        ring: 3.2,
+        ringColor: '#9333ea',
+      }
+    }
+    if (config.lighting === 'rim') {
+      return {
+        overhead: 0.28,
+        overheadColor: '#94a3b8',
+        sideL: 2.8,
+        sideLColor: '#38bdf8',
+        sideR: 2.6,
+        sideRColor: '#fb7185',
+        ring: 3.6,
+        ringColor: '#e0f2fe',
+      }
+    }
+    if (config.lighting === 'warm') {
+      return {
+        overhead: 1.05,
+        overheadColor: '#ffdfa8',
+        sideL: 2.1,
+        sideLColor: '#ff9e7d',
+        sideR: 2.2,
+        sideRColor: '#ffc266',
+        ring: 2.8,
+        ringColor: '#ffd485',
+      }
+    }
+    return {
+      overhead: 0.85,
+      overheadColor: '#fff7f0',
+      sideL: 1.75,
+      sideLColor: envBg,
+      sideR: 1.55,
+      sideRColor: envBg,
+      ring: 2.6,
+      ringColor: envBg,
+    }
+  }, [config.lighting, envBg])
 
   return (
     <Canvas
       shadows
       dpr={[1, 2]}
-      camera={{ position: [1.16, 0.14, 4.22], fov: 35 }}
+      camera={{ position: [1.18, 0.02, 4.46], fov: 35 }}
       gl={{
         antialias: true,
         alpha: true,
         preserveDrawingBuffer: true,
         toneMapping: THREE.ACESFilmicToneMapping,
-        toneMappingExposure: 1.04,
+        toneMappingExposure: config.lighting === 'noir' ? 0.96 : 1.04,
       }}
       className="h-full w-full"
     >
-      <StudioLights lighting={config.lighting} bgColor={config.bgColor} bgMode={config.bgMode} />
+      <StudioLights lighting={config.lighting} bgColor={config.bgColor} />
 
       <Suspense fallback={null}>
-        {/* Background-reactive Apple Studio Environment (256px):
-            Crisp twin white Pixar eye pearls visible from BOTH 3/4 & Front views,
-            with side bounce panels tucked slightly behind equator so obsidian eyes stay jet-black! */}
         <Environment resolution={256} frames={1} key={`${envBg}_${config.lighting}`}>
           {/* Primary crisp Pixar eye sparkle aligned cleanly for hero 3/4 & Front reflections */}
           <Lightformer
@@ -437,38 +478,37 @@ export function MemojiScene({
             scale={0.22}
             color="#eef6ff"
           />
-          {/* Overhead soft wrap */}
+          {/* Mood-driven overhead & side/rear bounce panels (tucked behind Z=-1.1 to keep front eyes jet black!) */}
           <Lightformer
             form="rect"
-            intensity={0.85}
+            intensity={envMood.overhead}
             position={[0, 5.0, -0.4]}
             rotation={[Math.PI / 2, 0, 0]}
             scale={[5, 5, 1]}
-            color="#fff7f0"
+            color={envMood.overheadColor}
           />
-          {/* Dynamic background-colored side & rear bounce panels (tucked behind Z=-1.0 to keep front eyes jet black!) */}
           <Lightformer
             form="rect"
-            intensity={1.75}
+            intensity={envMood.sideL}
             position={[-4.2, -0.3, -1.1]}
             rotation={[0, Math.PI / 2, 0]}
             scale={[5, 4, 1]}
-            color={envBg}
+            color={envMood.sideLColor}
           />
           <Lightformer
             form="rect"
-            intensity={1.55}
+            intensity={envMood.sideR}
             position={[4.2, -0.3, -1.1]}
             rotation={[0, -Math.PI / 2, 0]}
             scale={[5, 4, 1]}
-            color={envBg}
+            color={envMood.sideRColor}
           />
           <Lightformer
             form="ring"
-            intensity={2.6}
+            intensity={envMood.ring}
             position={[0, 1.1, -4.4]}
             scale={4.5}
-            color={envBg}
+            color={envMood.ringColor}
           />
         </Environment>
 
@@ -486,7 +526,7 @@ export function MemojiScene({
 
         <ContactShadows
           position={[0, -1.04, 0]}
-          opacity={0.24}
+          opacity={config.lighting === 'noir' ? 0.42 : 0.24}
           scale={3.6}
           blur={2.6}
           far={2.0}
@@ -497,7 +537,6 @@ export function MemojiScene({
         cameraView={cameraView}
         cameraViewTrigger={cameraViewTrigger}
         bgColor={config.bgColor}
-        bgMode={config.bgMode}
         onRegisterExporter={onRegisterExporter}
       />
     </Canvas>

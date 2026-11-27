@@ -31,16 +31,8 @@ export type FaceTattooType =
   | 'teardrop'
   | 'lightning'
   | 'tribalLines'
-export type BackdropMode = 'studio' | 'solid' | 'transparent'
-export type LightingPreset =
-  | 'apple'
-  | 'warm'
-  | 'neon'
-  | 'rim'
-  | 'softbox'
-  | 'anime'
-  | 'noir'
-  | 'pastel'
+export type BackdropMode = 'studio'
+export type LightingPreset = 'apple' | 'warm' | 'neon' | 'rim' | 'noir'
 export type CameraAnglePreset = 'threeQuarter' | 'front' | 'back'
 
 export type AnimeFxType = 'none' | 'sparkles' | 'heart' | 'sweat' | 'anger' | 'shock' | 'zzz'
@@ -110,15 +102,6 @@ export interface ExpressionPreset {
   fxType?: AnimeFxType
   shapes: BlendshapeMap
   head?: Partial<HeadTransform>
-}
-
-export interface SavedLook {
-  id: string
-  name: string
-  emoji: string
-  presetId: string
-  config: MemojiConfig
-  createdAt: number
 }
 
 export interface SceneExporter {

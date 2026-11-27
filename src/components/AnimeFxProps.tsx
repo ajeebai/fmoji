@@ -162,7 +162,7 @@ export function AnimeFxProps({ fxType, visible, triggerCount }: AnimeFxProps) {
     <group ref={groupRef} position={[0, 0, 0]}>
       {fxType === 'sparkles' && (
         <group position={[0.92, 0.68, 0.32]}>
-          <mesh geometry={geos.starBig} rotation={[0, -0.25, 0.14]} castShadow>
+          <mesh geometry={geos.starBig} rotation={[0, -0.25, 0.14]}>
             <meshPhysicalMaterial
               color="#ffd447"
               emissive="#ffae00"
@@ -176,7 +176,6 @@ export function AnimeFxProps({ fxType, visible, triggerCount }: AnimeFxProps) {
             geometry={geos.starSmall}
             position={[-0.2, 0.22, 0.06]}
             rotation={[0, -0.2, -0.22]}
-            castShadow
           >
             <meshPhysicalMaterial
               color="#fff1a8"
@@ -192,7 +191,6 @@ export function AnimeFxProps({ fxType, visible, triggerCount }: AnimeFxProps) {
             position={[-1.82, -0.18, 0.12]}
             scale={0.85}
             rotation={[0, 0.3, 0.2]}
-            castShadow
           >
             <meshPhysicalMaterial
               color="#ffd447"
@@ -208,7 +206,7 @@ export function AnimeFxProps({ fxType, visible, triggerCount }: AnimeFxProps) {
 
       {fxType === 'heart' && (
         <group position={[-0.86, 0.42, 0.48]} rotation={[0, 0.25, 0.16]}>
-          <mesh geometry={geos.heart} castShadow>
+          <mesh geometry={geos.heart}>
             <meshPhysicalMaterial
               color="#ff3366"
               emissive="#ff1a55"
@@ -232,7 +230,7 @@ export function AnimeFxProps({ fxType, visible, triggerCount }: AnimeFxProps) {
 
       {fxType === 'sweat' && (
         <group position={[0.76, 0.34, 0.62]} rotation={[0.08, -0.35, -0.14]}>
-          <mesh geometry={geos.sweat} castShadow>
+          <mesh geometry={geos.sweat}>
             <meshPhysicalMaterial
               color="#7dd3fc"
               emissive="#38bdf8"
@@ -251,7 +249,7 @@ export function AnimeFxProps({ fxType, visible, triggerCount }: AnimeFxProps) {
       {fxType === 'anger' && (
         <group position={[0.64, 0.48, 0.72]} rotation={[0.1, -0.42, 0.12]} scale={0.92}>
           {[0, Math.PI / 2, Math.PI, (Math.PI * 3) / 2].map((rot, idx) => (
-            <mesh key={idx} geometry={geos.angerBar} rotation={[0, 0, rot]} castShadow>
+            <mesh key={idx} geometry={geos.angerBar} rotation={[0, 0, rot]}>
               <meshPhysicalMaterial
                 color="#ff2d55"
                 emissive="#d90429"
@@ -266,7 +264,7 @@ export function AnimeFxProps({ fxType, visible, triggerCount }: AnimeFxProps) {
 
       {fxType === 'shock' && (
         <group position={[0.88, 0.66, 0.32]} rotation={[0, -0.25, -0.18]}>
-          <mesh position={[0, 0.08, 0]} castShadow>
+          <mesh position={[0, 0.08, 0]}>
             <capsuleGeometry args={[0.042, 0.16, 8, 16]} />
             <meshPhysicalMaterial
               color="#ff9f1c"
@@ -276,7 +274,7 @@ export function AnimeFxProps({ fxType, visible, triggerCount }: AnimeFxProps) {
               clearcoat={1}
             />
           </mesh>
-          <mesh position={[0, -0.11, 0]} castShadow>
+          <mesh position={[0, -0.11, 0]}>
             <sphereGeometry args={[0.046, 16, 16]} />
             <meshPhysicalMaterial
               color="#ff9f1c"

@@ -36,19 +36,7 @@ export function isDarkColor(hex: string): boolean {
   return lum < 0.5
 }
 
-export function buildBackdropCss(mode: BackdropMode, hex: string): { bg: string; isDark: boolean } {
-  if (mode === 'transparent') {
-    return {
-      bg: 'repeating-conic-gradient(#e5e5ea 0% 25%, #f5f5f7 0% 50%) 50% / 20px 20px',
-      isDark: false,
-    }
-  }
-  if (mode === 'solid') {
-    return {
-      bg: hex,
-      isDark: isDarkColor(hex),
-    }
-  }
+export function buildBackdropCss(_mode: BackdropMode, hex: string): { bg: string; isDark: boolean } {
   // Studio mode: Apple-style smooth radial cyclorama highlight + subtle edge vignette from ANY color!
   const dark = isDarkColor(hex)
   const center = shiftBrightness(hex, dark ? 0.14 : 0.35)

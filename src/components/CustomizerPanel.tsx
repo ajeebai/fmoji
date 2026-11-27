@@ -1,15 +1,13 @@
-import { useState } from 'react'
-import { BookmarkPlus, ChevronDown, ChevronUp, Dices, Pipette, Sparkles, X } from 'lucide-react'
+import { RefObject, useState } from 'react'
+import { ChevronDown, ChevronUp, Dices, Pipette, Sparkles } from 'lucide-react'
 import {
   ACCENT_SWATCHES,
   BG_SWATCHES,
   MAKEUP_SWATCHES,
-  SKIN_SWATCHES,
   STYLE_VIBES,
   TATTOO_SWATCHES,
 } from '../presets'
 import {
-  BackdropMode,
   BlendshapeMap,
   EarringType,
   EyewearType,
@@ -18,8 +16,6 @@ import {
   LightingPreset,
   MakeupStyle,
   MemojiConfig,
-  SavedLook,
-  SkinFinish,
   StyleVibe,
 } from '../types'
 
@@ -29,17 +25,13 @@ interface CustomizerPanelProps {
   manualShapes: BlendshapeMap
   onChangeManualShape: (key: string, value: number) => void
   isLive: boolean
-  savedLooks: SavedLook[]
-  onSaveLook: () => void
-  onLoadLook: (look: SavedLook) => void
-  onDeleteLook: (id: string) => void
   onApplyVibe: (vibe: StyleVibe) => void
   onRandomize: () => void
+  drawerRef?: RefObject<HTMLElement>
 }
 
 type CategoryId =
   | 'vibes'
-  | 'skin'
   | 'makeup'
   | 'tattoos'
   | 'eyewear'
@@ -50,7 +42,6 @@ type CategoryId =
 
 const CATEGORIES: { id: CategoryId; label: string }[] = [
   { id: 'vibes', label: 'Vibes' },
-  { id: 'skin', label: 'Skin' },
   { id: 'makeup', label: 'Makeup' },
   { id: 'tattoos', label: 'Tattoos' },
   { id: 'eyewear', label: 'Eyewear' },
@@ -145,18 +136,18 @@ export function CustomizerPanel({
   manualShapes,
   onChangeManualShape,
   isLive,
-  savedLooks,
-  onSaveLook,
-  onLoadLook,
-  onDeleteLook,
   onApplyVibe,
   onRandomize,
+  drawerRef,
 }: CustomizerPanelProps) {
   const [category, setCategory] = useState<CategoryId>('vibes')
   const [collapsed, setCollapsed] = useState(false)
 
   return (
-    <section className="relative z-20 shrink-0 rounded-t-[24px] border-t border-black/[0.06] bg-white/95 shadow-[0_-6px_28px_rgba(0,0,0,0.06)] backdrop-blur-2xl">
+    <section
+      ref={drawerRef}
+      className="pointer-events-auto absolute inset-x-0 bottom-0 z-20 rounded-t-[24px] border-t border-black/[0.06] bg-white/92 shadow-[0_-6px_28px_rgba(0,0,0,0.06)] backdrop-blur-2xl"
+    >
       {/* Slim Apple Category Tab Bar + Collapse Toggle */}
       <div className="relative flex items-center justify-center border-b border-black/[0.05] px-10 py-2">
         <div className="no-scrollbar flex items-center gap-1 overflow-x-auto">
@@ -194,9 +185,9 @@ export function CustomizerPanel({
         </button>
       </div>
 
-      {/* Compact Content-Hugging Controls */}
+      {/* Compact Content-Hugging Controls (overlay drawer: zero canvas resize or jump!) */}
       {!collapsed && (
-        <div className="max-h-[168px] overflow-y-auto px-5 py-2.5">
+        <div className="max-h-[160px] overflow-y-auto px-5 py-2.5">
           <div className="mx-auto max-w-4xl">
             {category === 'vibes' && (
               <div className="space-y-2">
@@ -222,117 +213,8 @@ export function CustomizerPanel({
                 </div>
 
                 <p className="text-center text-[11px] text-[#86868B]">
-                  Tap a curated vibe to jump right in, or mix Skin, Makeup, Tattoos, Eyewear, Headwear & Jewelry.
+                  Tap a curated vibe to jump right in, or mix Makeup, Tattoos, Eyewear, Headwear & Jewelry.
                 </p>
-              </div>
-            )}
-
-            {category === 'skin' && (
-              <div className="space-y-2">
-                <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5">
-                  <div className="flex min-w-0 flex-1 items-center gap-2.5">
-                    <span className="w-10 shrink-0 text-[11px] font-semibold uppercase tracking-wider text-[#86868B]">
-                      Tone
-                    </span>
-                    <SwatchRow
-                      swatches={SKIN_SWATCHES}
-                      selected={config.skinColor}
-                      onSelect={(skinColor) => onChangeConfig({ skinColor })}
-                      allowCustom
-                    />
-                  </div>
-                  <div className="flex shrink-0 items-center gap-1">
-                    {(
-                      [
-                        { id: 'porcelain', label: 'Porcelain' },
-                        { id: 'clay', label: 'Clay' },
-                        { id: 'glossy', label: 'Gloss' },
-                        { id: 'chrome', label: 'Chrome' },
-                      ] as { id: SkinFinish; label: string }[]
-                    ).map((f) => (
-                      <PillOption
-                        key={f.id}
-                        label={f.label}
-                        active={config.skinFinish === f.id}
-                        onClick={() => onChangeConfig({ skinFinish: f.id })}
-                      />
-                    ))}
-                  </div>
-                </div>
-
-                {/* Tidy 4-column single-row slider grid: Blush | SSS Glow | Grain | Size */}
-                <div className="grid grid-cols-2 gap-x-4 gap-y-1.5 sm:grid-cols-4">
-                  <div className="flex items-center gap-2">
-                    <span className="shrink-0 text-[11px] font-semibold uppercase tracking-wider text-[#86868B]">
-                      Blush
-                    </span>
-                    <input
-                      type="range"
-                      min={0}
-                      max={1}
-                      step={0.05}
-                      value={config.blushIntensity}
-                      onChange={(e) =>
-                        onChangeConfig({ blushIntensity: parseFloat(e.target.value) })
-                      }
-                      className="w-full"
-                    />
-                  </div>
-
-                  <div className="flex items-center gap-2" title="Backlit Subsurface Glow on ears & crests">
-                    <span className="shrink-0 text-[11px] font-semibold uppercase tracking-wider text-[#86868B]">
-                      SSS
-                    </span>
-                    <input
-                      type="range"
-                      min={0}
-                      max={1}
-                      step={0.05}
-                      value={config.sssStrength}
-                      onChange={(e) =>
-                        onChangeConfig({ sssStrength: parseFloat(e.target.value) })
-                      }
-                      className="w-full"
-                    />
-                  </div>
-
-                  <div className="flex items-center gap-2" title="Skin pore normal, roughness & micro-specular intensity">
-                    <span className="shrink-0 text-[11px] font-semibold uppercase tracking-wider text-[#86868B]">
-                      Grain
-                    </span>
-                    <input
-                      type="range"
-                      min={0}
-                      max={1}
-                      step={0.04}
-                      value={config.skinNormalScale}
-                      onChange={(e) =>
-                        onChangeConfig({ skinNormalScale: parseFloat(e.target.value) })
-                      }
-                      className="w-full"
-                    />
-                  </div>
-
-                  <div className="flex items-center gap-2">
-                    <span className="shrink-0 text-[11px] font-semibold uppercase tracking-wider text-[#86868B]">
-                      Size
-                    </span>
-                    <input
-                      type="range"
-                      min={1}
-                      max={100}
-                      step={1}
-                      value={config.skinNormalSize}
-                      onChange={(e) =>
-                        onChangeConfig({ skinNormalSize: parseFloat(e.target.value) })
-                      }
-                      className="w-full"
-                    />
-                    <span className="w-6 shrink-0 text-right text-[11px] tabular-nums text-[#86868B]">
-                      {config.skinNormalSize}
-                    </span>
-                  </div>
-                </div>
               </div>
             )}
 
@@ -582,52 +464,29 @@ export function CustomizerPanel({
                   <SwatchRow
                     swatches={BG_SWATCHES}
                     selected={config.bgColor}
-                    onSelect={(bgColor) =>
-                      onChangeConfig({
-                        bgColor,
-                        bgMode: config.bgMode === 'transparent' ? 'studio' : config.bgMode,
-                      })
-                    }
+                    onSelect={(bgColor) => onChangeConfig({ bgColor, bgMode: 'studio' })}
                     allowCustom
                   />
-                  <div className="ml-auto hidden items-center gap-1 sm:flex">
-                    {(
-                      [
-                        { id: 'studio', label: 'Studio' },
-                        { id: 'solid', label: 'Solid' },
-                        { id: 'transparent', label: 'Clear' },
-                      ] as { id: BackdropMode; label: string }[]
-                    ).map((m) => (
-                      <PillOption
-                        key={m.id}
-                        label={m.label}
-                        active={config.bgMode === m.id}
-                        onClick={() => onChangeConfig({ bgMode: m.id })}
-                      />
-                    ))}
-                  </div>
                 </div>
 
-                {/* 8 Curated Lighting Presets + Anime FX toggle + Save Look */}
+                {/* 5 Sharply Differentiated Lighting Moods + Anime FX toggle */}
                 <div className="no-scrollbar flex items-center gap-1.5 overflow-x-auto px-0.5 py-1">
                   <span className="mr-1 shrink-0 text-[11px] font-semibold uppercase tracking-wider text-[#86868B]">
                     Light
                   </span>
                   {(
                     [
-                      { id: 'apple', label: 'Apple' },
-                      { id: 'softbox', label: 'Softbox' },
-                      { id: 'anime', label: 'Anime' },
-                      { id: 'warm', label: 'Golden' },
-                      { id: 'pastel', label: 'Pastel' },
-                      { id: 'neon', label: 'Neon' },
-                      { id: 'rim', label: 'Rim' },
-                      { id: 'noir', label: 'Noir' },
-                    ] as { id: LightingPreset; label: string }[]
+                      { id: 'apple', label: 'Apple', icon: '☀️' },
+                      { id: 'warm', label: 'Golden', icon: '🌅' },
+                      { id: 'neon', label: 'Neon', icon: '⚡' },
+                      { id: 'rim', label: 'Rim', icon: '🌈' },
+                      { id: 'noir', label: 'Noir', icon: '🎬' },
+                    ] as { id: LightingPreset; label: string; icon: string }[]
                   ).map((l) => (
                     <PillOption
                       key={l.id}
                       label={l.label}
+                      icon={l.icon}
                       active={config.lighting === l.id}
                       onClick={() => onChangeConfig({ lighting: l.id })}
                     />
@@ -647,45 +506,7 @@ export function CustomizerPanel({
                     <Sparkles className="h-3 w-3" />
                     <span>FX</span>
                   </button>
-
-                  <button
-                    onClick={onSaveLook}
-                    title="Save current look to local slots"
-                    className="flex shrink-0 items-center gap-1 rounded-full bg-[#1D1D1F]/8 px-2.5 py-1.5 text-[12px] font-medium text-[#1D1D1F] transition hover:bg-[#1D1D1F]/14"
-                  >
-                    <BookmarkPlus className="h-3.5 w-3.5" />
-                    <span>Save</span>
-                  </button>
                 </div>
-
-                {savedLooks.length > 0 && (
-                  <div className="no-scrollbar flex items-center gap-1.5 overflow-x-auto px-0.5 pt-0.5">
-                    <span className="mr-1 shrink-0 text-[11px] font-semibold uppercase tracking-wider text-[#86868B]">
-                      Saved
-                    </span>
-                    {savedLooks.map((look) => (
-                      <div
-                        key={look.id}
-                        className="flex shrink-0 items-center gap-1 rounded-full bg-[#F2F2F7] py-1 pl-2.5 pr-1.5 text-[11px] font-medium text-[#1D1D1F]"
-                      >
-                        <button
-                          onClick={() => onLoadLook(look)}
-                          className="flex items-center gap-1 hover:text-[#007AFF]"
-                        >
-                          <span>{look.emoji}</span>
-                          <span>{look.name}</span>
-                        </button>
-                        <button
-                          onClick={() => onDeleteLook(look.id)}
-                          title="Delete saved look"
-                          className="rounded-full p-0.5 text-[#86868B] hover:bg-black/10 hover:text-[#1D1D1F]"
-                        >
-                          <X className="h-2.5 w-2.5" />
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                )}
               </div>
             )}
           </div>

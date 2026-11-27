@@ -1,12 +1,17 @@
 import { ExpressionPreset, MemojiConfig, StyleVibe } from './types'
 
-export const DEFAULT_CONFIG: MemojiConfig = {
+/** Locked canonical Porcelain skin look for the deployed studio */
+export const LOCKED_SKIN = {
   skinColor: '#f5f6fa',
   skinFinish: 'porcelain',
-  skinNormalScale: 0.34,
-  skinNormalSize: 24,
-  blushIntensity: 0.34,
-  sssStrength: 0.72,
+  blushIntensity: 0.4,
+  sssStrength: 0.55,
+  skinNormalScale: 0.6,
+  skinNormalSize: 1,
+} as const
+
+export const DEFAULT_CONFIG: MemojiConfig = {
+  ...LOCKED_SKIN,
   makeup: 'none',
   makeupColor: '#ff3b5c',
   lipGloss: 0.55,
@@ -82,7 +87,7 @@ export const TATTOO_SWATCHES = [
   { name: 'Violet Ink', color: '#7c3aed' },
 ]
 
-/** One-click curated showcase looks so users can immediately explore the full studio! */
+/** One-click curated showcase looks (all preserving the locked Porcelain skin recipe!) */
 export const STYLE_VIBES: StyleVibe[] = [
   {
     id: 'pure',
@@ -97,13 +102,8 @@ export const STYLE_VIBES: StyleVibe[] = [
     emoji: '🪩',
     presetId: 'smirk',
     patch: {
-      skinColor: '#e8f1f8',
-      skinFinish: 'porcelain',
-      skinNormalScale: 0.44,
-      skinNormalSize: 20,
-      sssStrength: 0.92,
+      ...LOCKED_SKIN,
       lipGloss: 0.95,
-      blushIntensity: 0.28,
       makeup: 'editorialWing',
       makeupColor: '#ff3b5c',
       tattoo: 'none',
@@ -122,13 +122,8 @@ export const STYLE_VIBES: StyleVibe[] = [
     emoji: '🧶',
     presetId: 'happy',
     patch: {
-      skinColor: '#f5f6fa',
-      skinFinish: 'porcelain',
-      skinNormalScale: 0.34,
-      skinNormalSize: 26,
-      sssStrength: 0.72,
+      ...LOCKED_SKIN,
       lipGloss: 0.55,
-      blushIntensity: 0.45,
       makeup: 'softGlam',
       makeupColor: '#fb923c',
       tattoo: 'starFreckles',
@@ -140,7 +135,7 @@ export const STYLE_VIBES: StyleVibe[] = [
       earrings: 'hoops',
       bgMode: 'studio',
       bgColor: '#ffe6d5',
-      lighting: 'apple',
+      lighting: 'warm',
       showAnimeFx: true,
     },
   },
@@ -150,13 +145,8 @@ export const STYLE_VIBES: StyleVibe[] = [
     emoji: '⚡',
     presetId: 'tongue',
     patch: {
-      skinColor: '#f5f6fa',
-      skinFinish: 'glossy',
-      skinNormalScale: 0.28,
-      skinNormalSize: 18,
-      sssStrength: 0.65,
+      ...LOCKED_SKIN,
       lipGloss: 0.85,
-      blushIntensity: 0.3,
       makeup: 'cyberChrome',
       makeupColor: '#06b6d4',
       tattoo: 'cyberSigil',
@@ -178,13 +168,8 @@ export const STYLE_VIBES: StyleVibe[] = [
     emoji: '🧢',
     presetId: 'wink',
     patch: {
-      skinColor: '#fce8d8',
-      skinFinish: 'clay',
-      skinNormalScale: 0.4,
-      skinNormalSize: 28,
-      sssStrength: 0.7,
+      ...LOCKED_SKIN,
       lipGloss: 0.4,
-      blushIntensity: 0.32,
       makeup: 'none',
       tattoo: 'lightning',
       tattooColor: '#1d1d1f',
@@ -195,7 +180,7 @@ export const STYLE_VIBES: StyleVibe[] = [
       earrings: 'studs',
       bgMode: 'studio',
       bgColor: '#dbeafe',
-      lighting: 'anime',
+      lighting: 'apple',
       showAnimeFx: true,
     },
   },
@@ -205,13 +190,8 @@ export const STYLE_VIBES: StyleVibe[] = [
     emoji: '👑',
     presetId: 'hyped',
     patch: {
-      skinColor: '#f5f6fa',
-      skinFinish: 'porcelain',
-      skinNormalScale: 0.3,
-      skinNormalSize: 24,
-      sssStrength: 0.8,
+      ...LOCKED_SKIN,
       lipGloss: 0.9,
-      blushIntensity: 0.52,
       makeup: 'dollBlush',
       makeupColor: '#f472b6',
       tattoo: 'cheekHearts',
@@ -222,7 +202,7 @@ export const STYLE_VIBES: StyleVibe[] = [
       earrings: 'discsRings',
       bgMode: 'studio',
       bgColor: '#ede9fe',
-      lighting: 'pastel',
+      lighting: 'apple',
       showAnimeFx: true,
     },
   },
@@ -516,27 +496,14 @@ export function generateRandomLook(): { config: MemojiConfig; presetId: string }
     'lightning',
     'tribalLines',
   ])
-  const lighting = pick<MemojiConfig['lighting']>([
-    'apple',
-    'softbox',
-    'anime',
-    'warm',
-    'pastel',
-    'neon',
-    'rim',
-  ])
+  const lighting = pick<MemojiConfig['lighting']>(['apple', 'warm', 'neon', 'rim', 'noir'])
   const preset = pick(EXPRESSION_PRESETS)
 
   return {
     presetId: preset.id,
     config: {
       ...DEFAULT_CONFIG,
-      skinColor: pick(SKIN_SWATCHES.slice(0, 10)).color,
-      skinFinish: pick<MemojiConfig['skinFinish']>(['porcelain', 'porcelain', 'clay', 'glossy']),
-      skinNormalScale: 0.28 + Math.random() * 0.22,
-      skinNormalSize: Math.round(18 + Math.random() * 18),
-      blushIntensity: 0.22 + Math.random() * 0.35,
-      sssStrength: 0.6 + Math.random() * 0.35,
+      ...LOCKED_SKIN,
       lipGloss: 0.45 + Math.random() * 0.5,
       makeup,
       makeupColor: pick(MAKEUP_SWATCHES).color,

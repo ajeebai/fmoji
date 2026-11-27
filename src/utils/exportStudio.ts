@@ -1,26 +1,3 @@
-import { SavedLook } from '../types'
-
-const STORAGE_KEY = 'fetumoji_saved_looks_v1'
-
-export function loadSavedLooks(): SavedLook[] {
-  try {
-    const raw = window.localStorage.getItem(STORAGE_KEY)
-    if (!raw) return []
-    const parsed = JSON.parse(raw)
-    return Array.isArray(parsed) ? parsed : []
-  } catch {
-    return []
-  }
-}
-
-export function persistSavedLooks(looks: SavedLook[]): void {
-  try {
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(looks.slice(0, 6)))
-  } catch {
-    // Ignore storage quota / private-mode errors
-  }
-}
-
 /**
  * Wraps a transparent PNG data URL in a crisp Apple iMessage / vinyl die-cut
  * white sticker outline + soft studio drop shadow.
@@ -67,7 +44,11 @@ export async function applyDieCutStickerOutline(
       // Mid-ring fill ensures solid gapless stroke even on thin gold hoops or crown tips
       for (let i = 0; i < 12; i++) {
         const a = (i / 12) * Math.PI * 2
-        lctx.drawImage(maskCanvas, pad + Math.cos(a) * (outlinePx * 0.5), pad + Math.sin(a) * (outlinePx * 0.5))
+        lctx.drawImage(
+          maskCanvas,
+          pad + Math.cos(a) * (outlinePx * 0.5),
+          pad + Math.sin(a) * (outlinePx * 0.5)
+        )
       }
 
       // Step 3: Draw outline with subtle soft sticker elevation shadow, then crisp character on top!
