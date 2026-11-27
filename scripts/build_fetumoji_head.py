@@ -1,0 +1,2635 @@
+import bpy
+import bmesh
+import math
+import os
+from collections import deque
+from mathutils import Vector, Matrix
+from mathutils.bvhtree import BVHTree
+
+# =========================================================
+# RESET & IMPORT SOURCE CHARACTER
+# =========================================================
+bpy.ops.wm.read_factory_settings(use_empty=True)
+
+FBX_PATH = "/Volumes/Ajeeb/Work/Vibes/Antigravity/fetumoji/source/OriginalT-pose.fbx"
+OUT_HEAD_GLB = "/Volumes/Ajeeb/Work/Vibes/Antigravity/fetumoji/public/models/fetumoji_head.glb"
+OUT_ACC_GLB = "/Volumes/Ajeeb/Work/Vibes/Antigravity/fetumoji/public/models/fetumoji_accessories.glb"
+SCRATCH_DIR = "/Users/ajeeb/.gemini/antigravity/brain/8747279c-968f-4633-8370-42df67e3227a/scratch"
+os.makedirs(os.path.dirname(OUT_HEAD_GLB), exist_ok=True)
+
+bpy.ops.import_scene.fbx(filepath=FBX_PATH)
+
+src_obj = bpy.data.objects["fetus_uv_fetus1"]
+bpy.context.view_layer.objects.active = src_obj
+src_obj.select_set(True)
+
+for mod in list(src_obj.modifiers):
+    src_obj.modifiers.remove(mod)
+
+mw = src_obj.matrix_world.copy()
+src_obj.data.transform(mw)
+src_obj.matrix_world = Matrix.Identity(4)
+
+for obj in list(bpy.data.objects):
+    if obj != src_obj:
+        bpy.data.objects.remove(obj, do_unlink=True)
+
+# =========================================================
+# 1. EXTRACT ORIGINAL ISLANDS (Head, Ellipsoid Eyes, Original Teeth)
+# =========================================================
+bm = bmesh.new()
+bm.from_mesh(src_obj.data)
+bm.verts.ensure_lookup_table()
+bm.faces.ensure_lookup_table()
+
+visited = set()
+islands = []
+for v in bm.verts:
+    if v.index in visited:
+        continue
+    stack = [v]
+    comp = []
+    while stack:
+        cur = stack.pop()
+        if cur.index in visited:
+            continue
+        visited.add(cur.index)
+        comp.append(cur)
+        for e in cur.link_edges:
+            ov = e.other_vert(cur)
+            if ov.index not in visited:
+                stack.append(ov)
+    islands.append(comp)
+
+islands.sort(key=lambda c: -len(c))
+
+def extract_verts_to_obj(name, vert_set):
+    new_bm = bm.copy()
+    new_bm.verts.ensure_lookup_table()
+    keep_idx = {v.index for v in vert_set}
+    bmesh.ops.delete(new_bm, geom=[v for v in new_bm.verts if v.index not in keep_idx], context='VERTS')
+    bmesh.ops.recalc_face_normals(new_bm, faces=new_bm.faces)
+    mesh = bpy.data.meshes.new(name)
+    new_bm.to_mesh(mesh)
+    new_bm.free()
+    obj = bpy.data.objects.new(name, mesh)
+    bpy.context.scene.collection.objects.link(obj)
+    return obj
+
+eye_left_verts = eye_right_verts = teeth_upper_verts = teeth_lower_verts = None
+for comp in islands[1:]:
+    c = sum((v.co for v in comp), Vector()) / len(comp)
+    if c.z > 16.0:
+        if c.x > 0:
+            eye_left_verts = comp
+        else:
+            eye_right_verts = comp
+    elif 15.4 < c.z < 15.85:
+        if c.z > 15.61:
+            teeth_upper_verts = comp
+        else:
+            teeth_lower_verts = comp
+
+teeth_upper_obj = extract_verts_to_obj("TeethUpper", teeth_upper_verts)
+teeth_lower_obj = extract_verts_to_obj("TeethLower", teeth_lower_verts)
+
+def measure_ellipsoid(verts):
+    xs = [v.co.x for v in verts]
+    ys = [v.co.y for v in verts]
+    zs = [v.co.z for v in verts]
+    center = Vector(((min(xs) + max(xs)) * 0.5, (min(ys) + max(ys)) * 0.5, (min(zs) + max(zs)) * 0.5))
+    radii = Vector(((max(xs) - min(xs)) * 0.5, (max(ys) - min(ys)) * 0.5, (max(zs) - min(zs)) * 0.5))
+    return center, radii
+
+eye_l_center_src, eye_l_radii_src = measure_ellipsoid(eye_left_verts)
+eye_r_center_src, eye_r_radii_src = measure_ellipsoid(eye_right_verts)
+
+# =========================================================
+# 2. CLEAN NECKLESS HEAD EXTRACTION + SEAMLESS UNDERSIDE DOME + UVs
+# =========================================================
+head_bm = bmesh.new()
+head_bm.from_mesh(src_obj.data)
+head_bm.verts.ensure_lookup_table()
+uv_layer = head_bm.loops.layers.uv.verify()
+
+island0_idx = {v.index for v in islands[0]}
+bmesh.ops.delete(head_bm, geom=[v for v in head_bm.verts if v.index not in island0_idx], context='VERTS')
+bmesh.ops.delete(head_bm, geom=[v for v in head_bm.verts if v.co.z < 14.3], context='VERTS')
+
+plane_co = Vector((0.0, -0.55, 15.30))
+plane_no = Vector((0.0, -0.37, 0.929)).normalized()
+
+geom_all = list(head_bm.verts) + list(head_bm.edges) + list(head_bm.faces)
+bmesh.ops.bisect_plane(
+    head_bm,
+    geom=geom_all,
+    dist=0.0005,
+    plane_co=plane_co,
+    plane_no=plane_no,
+    clear_inner=True,
+    clear_outer=False,
+)
+
+head_bm.verts.ensure_lookup_table()
+vis = set()
+comps = []
+for v in head_bm.verts:
+    if v.index in vis:
+        continue
+    st = [v]
+    cp = []
+    while st:
+        cur = st.pop()
+        if cur.index in vis:
+            continue
+        vis.add(cur.index)
+        cp.append(cur)
+        for e in cur.link_edges:
+            ov = e.other_vert(cur)
+            if ov.index not in vis:
+                st.append(ov)
+    comps.append(cp)
+comps.sort(key=lambda c: -len(c))
+if len(comps) > 1:
+    keep = set(comps[0])
+    bmesh.ops.delete(head_bm, geom=[v for v in head_bm.verts if v not in keep], context='VERTS')
+
+head_bm.edges.ensure_lookup_table()
+head_bm.verts.ensure_lookup_table()
+boundary_edges = [e for e in head_bm.edges if e.is_boundary]
+boundary_verts = list({v for e in boundary_edges for v in e.verts})
+
+cap_verts = set(boundary_verts)
+if boundary_edges:
+    center_b = sum((v.co for v in boundary_verts), Vector()) / len(boundary_verts)
+    ring_edges = boundary_edges
+    for scale_r, depth in [(0.86, 0.045), (0.68, 0.095), (0.46, 0.135), (0.24, 0.160), (0.08, 0.170)]:
+        ret = bmesh.ops.extrude_edge_only(head_bm, edges=ring_edges)
+        new_verts = [g for g in ret['geom'] if isinstance(g, bmesh.types.BMVert)]
+        new_edges = [g for g in ret['geom'] if isinstance(g, bmesh.types.BMEdge)]
+        ring_edges = [e for e in new_edges if e.is_boundary]
+        for v in new_verts:
+            rel = v.co - center_b
+            proj = rel - plane_no * rel.dot(plane_no)
+            v.co = center_b + proj * scale_r - plane_no * depth
+            cap_verts.add(v)
+    if ring_edges:
+        bmesh.ops.contextual_create(head_bm, geom=ring_edges)
+        for f in list(head_bm.faces):
+            if len(f.verts) > 4:
+                ret_p = bmesh.ops.poke(head_bm, faces=[f])
+                for pv in ret_p['verts']:
+                    pv.co = center_b - plane_no * 0.175
+                    cap_verts.add(pv)
+
+# Assign clean planar UVs to newly created underside cap faces so micro_normal.jpg tiles smoothly everywhere!
+for f in head_bm.faces:
+    if any(v in cap_verts for v in f.verts):
+        for loop in f.loops:
+            p = loop.vert.co
+            loop[uv_layer].uv = (0.5 + p.x * 0.18, 0.5 + p.y * 0.18)
+
+smooth_zone = set(cap_verts)
+frontier = set(cap_verts)
+for _ in range(6):
+    next_f = set()
+    for v in frontier:
+        for e in v.link_edges:
+            ov = e.other_vert(v)
+            if ov not in smooth_zone and ov.co.z < 15.48:
+                smooth_zone.add(ov)
+                next_f.add(ov)
+    frontier = next_f
+
+for _ in range(42):
+    bmesh.ops.smooth_vert(
+        head_bm, verts=list(smooth_zone), factor=0.5,
+        use_axis_x=True, use_axis_y=True, use_axis_z=True,
+    )
+
+bmesh.ops.recalc_face_normals(head_bm, faces=head_bm.faces)
+head_bm.verts.ensure_lookup_table()
+head_bm.faces.ensure_lookup_table()
+head_bm.normal_update()
+
+# Track underside & chin smooth indices for POST-SCULPT final silkiness pass!
+chin_underside_idx = {v.index for v in smooth_zone}
+
+# =========================================================
+# 3. EXACT TOPOLOGICAL BFS FOR INNER MOUTH CAVITY
+# =========================================================
+throat_candidates = [
+    v for v in head_bm.verts
+    if abs(v.co.x) < 0.05 and 15.50 < v.co.z < 15.82 and -1.35 < v.co.y < -0.75
+]
+throat_seed = max(throat_candidates, key=lambda v: v.co.y)
+
+inner_mouth_verts = set()
+q_bfs = deque([throat_seed])
+inner_mouth_verts.add(throat_seed.index)
+
+while q_bfs:
+    cur = q_bfs.popleft()
+    for e in cur.link_edges:
+        ov = e.other_vert(cur)
+        if ov.index in inner_mouth_verts:
+            continue
+        p = ov.co
+        if abs(p.x) > 0.285 or p.z < 15.32 or p.z > 15.90 or p.y < -1.585:
+            continue
+        if p.y < -1.46 and ov.normal.y < -0.40:
+            continue
+        inner_mouth_verts.add(ov.index)
+        q_bfs.append(ov)
+
+mouth_transition_dist = {vi: 0 for vi in inner_mouth_verts}
+q_tr = deque(head_bm.verts[vi] for vi in inner_mouth_verts)
+while q_tr:
+    cur = q_tr.popleft()
+    d = mouth_transition_dist[cur.index]
+    if d >= 3:
+        continue
+    for e in cur.link_edges:
+        ov = e.other_vert(cur)
+        if ov.index not in mouth_transition_dist:
+            mouth_transition_dist[ov.index] = d + 1
+            q_tr.append(ov)
+
+# =========================================================
+# 4. EXACT TOPOLOGICAL JAW & LIP-CORNER WEIGHTS
+# =========================================================
+def lip_seam_z(x):
+    return 15.651 + 0.05 * (x * x)
+
+REAL_CORNER_X = 0.205
+lower_fixed = {}
+upper_fixed = {}
+
+for v in head_bm.verts:
+    p = v.co
+    seam = lip_seam_z(p.x)
+    if v.index in inner_mouth_verts:
+        if p.y > -1.04:
+            pass
+        elif v.normal.z > 0.15 and p.z < seam + 0.012:
+            x_frac = min(1.0, abs(p.x) / (REAL_CORNER_X + 0.03))
+            lower_fixed[v.index] = 0.15 + 0.85 * (math.cos(x_frac * math.pi * 0.5) ** 0.72)
+        elif v.normal.z < -0.15 and p.z > seam - 0.012:
+            upper_fixed[v.index] = 0.0
+    else:
+        if abs(p.x) <= REAL_CORNER_X and p.y < -1.42 and abs(p.z - seam) < 0.12:
+            x_frac = min(1.0, abs(p.x) / REAL_CORNER_X)
+            arch_w = math.cos(x_frac * math.pi * 0.5) ** 0.58
+            if p.z < seam - 0.002:
+                lower_fixed[v.index] = arch_w
+            elif p.z > seam + 0.002:
+                corner_soft = max(0.0, (x_frac - 0.58) / 0.42)
+                upper_fixed[v.index] = 0.24 * (corner_soft ** 1.4)
+        elif p.z < 15.44 and p.y < -0.95 and abs(p.x) < 0.34:
+            x_fade = math.cos(min(1.0, abs(p.x) / 0.52) * math.pi * 0.5)
+            lower_fixed[v.index] = 0.35 + 0.65 * x_fade
+        elif p.z > 15.88 or p.y > -0.45:
+            upper_fixed[v.index] = 0.0
+
+jaw_w = {}
+for v in head_bm.verts:
+    if v.index in lower_fixed:
+        jaw_w[v.index] = lower_fixed[v.index]
+    elif v.index in upper_fixed:
+        jaw_w[v.index] = 0.0
+    else:
+        seam = lip_seam_z(v.co.x)
+        t = max(0.0, min(1.0, (seam + 0.04 - v.co.z) / 0.30))
+        wy = max(0.0, min(1.0, (-0.45 - v.co.y) / 0.70))
+        wx = math.cos(min(1.0, abs(v.co.x) / 0.65) * math.pi * 0.5)
+        jaw_w[v.index] = t * wy * wx
+
+adj = {v.index: [] for v in head_bm.verts}
+for e in head_bm.edges:
+    a, b = e.verts[0].index, e.verts[1].index
+    if (a in lower_fixed and b in upper_fixed) or (b in lower_fixed and a in upper_fixed):
+        continue
+    adj[a].append(b)
+    adj[b].append(a)
+
+free_verts = [v.index for v in head_bm.verts if v.index not in lower_fixed and v.index not in upper_fixed]
+for _ in range(38):
+    new_w = jaw_w.copy()
+    for vi in free_verts:
+        nbrs = adj[vi]
+        if nbrs:
+            new_w[vi] = sum(jaw_w[n] for n in nbrs) / len(nbrs)
+    jaw_w = new_w
+
+for _ in range(5):
+    new_w = jaw_w.copy()
+    for v in head_bm.verts:
+        if v.index in lower_fixed and abs(v.co.x) > 0.13:
+            nbrs = adj[v.index]
+            if nbrs:
+                new_w[v.index] = 0.5 * jaw_w[v.index] + 0.5 * (sum(jaw_w[n] for n in nbrs) / len(nbrs))
+    jaw_w = new_w
+
+# =========================================================
+# 5. EXACT TOPOLOGICAL EYELID CLASSIFICATION & ADJACENCY
+# =========================================================
+def eye_mid_z_src(abs_x):
+    t = max(0.0, min(1.0, (abs_x - 0.12) / 0.35))
+    return 16.275 + 0.045 * t
+
+eye_lid_role = {}
+eye_rim_strength = {}
+for v in head_bm.verts:
+    p = v.co
+    ax = abs(p.x)
+    if 0.06 <= ax <= 0.55 and 16.00 <= p.z <= 16.66 and p.y < -1.14:
+        eye_lid_role[v.index] = +1 if p.z >= eye_mid_z_src(ax) else -1
+        if 0.11 <= ax <= 0.48 and 16.14 <= p.z <= 16.46 and p.y < -1.26 and abs(v.normal.z) > 0.40:
+            eye_rim_strength[v.index] = min(1.0, (abs(v.normal.z) - 0.35) * 1.8)
+        else:
+            eye_rim_strength[v.index] = 0.0
+    else:
+        eye_lid_role[v.index] = 0
+        eye_rim_strength[v.index] = 0.0
+
+full_adj = [[] for _ in range(len(head_bm.verts))]
+for e in head_bm.edges:
+    a, b = e.verts[0].index, e.verts[1].index
+    full_adj[a].append(b)
+    full_adj[b].append(a)
+
+head_mesh = bpy.data.meshes.new("FetumojiHead")
+head_bm.to_mesh(head_mesh)
+
+inner_mouth_face_idx = {
+    f.index for f in head_bm.faces
+    if all(v.index in inner_mouth_verts for v in f.verts)
+}
+
+jaw_weights = [jaw_w[i] for i in range(len(head_mesh.vertices))]
+is_inner_v = [i in inner_mouth_verts for i in range(len(head_mesh.vertices))]
+lid_roles = [eye_lid_role[i] for i in range(len(head_mesh.vertices))]
+rim_weights = [eye_rim_strength[i] for i in range(len(head_mesh.vertices))]
+orig_normals = [v.normal.copy() for v in head_bm.verts]
+
+head_bm.free()
+
+head_obj = bpy.data.objects.new("FetumojiHead", head_mesh)
+bpy.context.scene.collection.objects.link(head_obj)
+
+bm.free()
+bpy.data.objects.remove(src_obj, do_unlink=True)
+
+# =========================================================
+# 6. POLISH ORIGINAL TEETH (SCULPTED INCISOR DIVISIONS), GUMS & TONGUE
+# =========================================================
+bpy.context.view_layer.objects.active = teeth_upper_obj
+teeth_upper_obj.select_set(True)
+sub_tu = teeth_upper_obj.modifiers.new("TeethSub", 'SUBSURF')
+sub_tu.levels = 1
+sub_tu.render_levels = 1
+bpy.ops.object.modifier_apply(modifier=sub_tu.name)
+
+for v in teeth_upper_obj.data.vertices:
+    ax = abs(v.co.x)
+    if ax < 0.142 and v.co.y < -1.43:
+        groove = (
+            math.exp(-((v.co.x) / 0.011) ** 2) +
+            math.exp(-((ax - 0.068) / 0.011) ** 2) +
+            0.85 * math.exp(-((ax - 0.132) / 0.011) ** 2)
+        )
+        v.co.y += 0.0085 * groove
+        if v.co.z < 15.635:
+            t_edge = max(0.0, (15.635 - v.co.z) / 0.025)
+            v.co.z += 0.007 * groove * t_edge
+teeth_upper_obj.data.update()
+
+def create_gum_arch(name, z_center, y_front, width_x, height_z, arch_depth=0.145):
+    bpy.ops.mesh.primitive_uv_sphere_add(segments=36, ring_count=18, radius=1.0, location=(0, 0, 0))
+    gum = bpy.context.active_object
+    gum.name = name
+    for v in gum.data.vertices:
+        sx, sy, sz = v.co.x, v.co.y, v.co.z
+        x = sx * width_x
+        arch_y = arch_depth * (sx * sx)
+        y = y_front + 0.062 + sy * 0.064 + arch_y
+        z = z_center + sz * height_z
+        v.co = Vector((x, y, z))
+    gum.data.update()
+    for p in gum.data.polygons:
+        p.use_smooth = True
+
+    mat_gum = bpy.data.materials.get("GumMat") or bpy.data.materials.new("GumMat")
+    mat_gum.use_nodes = True
+    b = mat_gum.node_tree.nodes.get("Principled BSDF")
+    if b:
+        b.inputs["Base Color"].default_value = (0.72, 0.22, 0.33, 1.0)
+        b.inputs["Roughness"].default_value = 0.24
+        if "Coat Weight" in b.inputs:
+            b.inputs["Coat Weight"].default_value = 0.72
+    gum.data.materials.clear()
+    gum.data.materials.append(mat_gum)
+    return gum
+
+# Full horseshoe gums wrapping cleanly back into inner cheeks (zero side opening behind fangs!)
+gum_upper_obj = create_gum_arch("GumUpper", z_center=15.724, y_front=-1.468, width_x=0.246, height_z=0.062, arch_depth=0.155)
+gum_lower_obj = create_gum_arch("GumLower", z_center=15.514, y_front=-1.448, width_x=0.208, height_z=0.058, arch_depth=0.135)
+
+# Internal velvet-black concave throat & palate liner sealing any possible gap behind teeth/corners!
+# Flipped normals inward + matte zero-specular material so it NEVER forms a glossy sphere behind the teeth!
+bpy.ops.mesh.primitive_uv_sphere_add(segments=28, ring_count=18, radius=1.0, location=(0, 0, 0))
+mouth_dome_obj = bpy.context.active_object
+mouth_dome_obj.name = "MouthCavityBackdrop"
+bm_md = bmesh.new()
+bm_md.from_mesh(mouth_dome_obj.data)
+# Keep ONLY the recessed rear/top/side concave chamber (remove front cap faces pointing at the teeth!)
+front_faces = [f for f in bm_md.faces if f.calc_center_median().y < -0.55]
+bmesh.ops.delete(bm_md, geom=front_faces, context='FACES')
+for v in bm_md.verts:
+    sx, sy, sz = v.co.x, v.co.y, v.co.z
+    v.co = Vector((sx * 0.34, -1.04 + sy * 0.28, 15.63 + sz * 0.24))
+bmesh.ops.reverse_faces(bm_md, faces=bm_md.faces)
+bm_md.to_mesh(mouth_dome_obj.data)
+bm_md.free()
+mouth_dome_obj.data.update()
+for p in mouth_dome_obj.data.polygons:
+    p.use_smooth = True
+
+def create_animoji_tongue():
+    bpy.ops.mesh.primitive_uv_sphere_add(segments=44, ring_count=26, radius=1.0, location=(0, 0, 0))
+    tongue = bpy.context.active_object
+    tongue.name = "Tongue"
+    for v in tongue.data.vertices:
+        sx, sy, sz = v.co.x, v.co.y, v.co.z
+        width_profile = 1.0 - 0.14 * (sy ** 2)
+        x = sx * 0.132 * width_profile
+        y = -1.23 + sy * 0.172
+        groove = -0.018 * math.exp(-(sx * sx) / 0.082) * max(0.0, sz)
+        arch = 0.022 * (1.0 - 0.55 * sy * sy)
+        z = 15.545 + sz * 0.046 + groove + arch
+        v.co = Vector((x, y, z))
+    tongue.data.update()
+    for p in tongue.data.polygons:
+        p.use_smooth = True
+
+    mat_tongue = bpy.data.materials.new("TongueMat")
+    mat_tongue.use_nodes = True
+    b = mat_tongue.node_tree.nodes.get("Principled BSDF")
+    if b:
+        b.inputs["Base Color"].default_value = (0.94, 0.34, 0.46, 1.0)
+        b.inputs["Roughness"].default_value = 0.22
+        if "Coat Weight" in b.inputs:
+            b.inputs["Coat Weight"].default_value = 0.88
+    tongue.data.materials.clear()
+    tongue.data.materials.append(mat_tongue)
+    return tongue
+
+tongue_obj = create_animoji_tongue()
+
+# =========================================================
+# 7. V8 APPLE ANIMOJI SCULPT:
+#    - BIGGER SOULFUL ANIMOJI EYES
+#    - ANATOMICAL SKIN VOLUME & SUBTLE LINING (EYELID SHELF, LOWER PILLOW, PHILTRUM, LIP ROLL)
+#    - STRONGER BACK-OF-HEAD BLOCK SILHOUETTE (FLARED SWEPT-BACK CRESTS!)
+#    - ULTRA-SMOOTH CHIN UNDERSIDE & INNER LIPS!
+# =========================================================
+def ellip_weight(p, center, rx, ry, rz):
+    dx = (p.x - center.x) / rx
+    dy = (p.y - center.y) / ry
+    dz = (p.z - center.z) / rz
+    d2 = dx*dx + dy*dy + dz*dz
+    if d2 >= 3.2:
+        return 0.0
+    return math.exp(-d2 * 1.45)
+
+def smoothstep(edge0, edge1, x):
+    t = max(0.0, min(1.0, (x - edge0) / (edge1 - edge0)))
+    return t * t * (3.0 - 2.0 * t)
+
+PIVOT_REF = Vector((0.0, -0.50, 16.28))
+
+def animoji_sculpt_point(p, is_head=True, is_inner=False, orig_n=None):
+    q = p.copy()
+    rel = q - PIVOT_REF
+
+    # V9 CHIBI-MEMOJI PROPORTIONS:
+    # Fuller plush upper cranium dome + compact baby-schema lower midface/chin (zero horizontal stretch!)
+    rel.x *= 1.055
+    if rel.z > 0.0:
+        rel.z *= 0.915   # lush rounded chibi forehead & bold upper crests
+    else:
+        rel.z *= 0.835   # compact chibi midface & shorter, sweeter jaw/chin!
+    rel.y *= 1.03
+    q = PIVOT_REF + rel
+
+    if is_head and not is_inner:
+        # 1. NATURAL ORGANIC CHIBI-MEMOJI EYE SOCKETS (plush curved almond lids hugging fuller obsidian eyes!)
+        for side in (-1.0, 1.0):
+            ec = Vector((side * 0.292, -1.21, 16.295))
+            if q.y < ec.y + 0.15 and side * q.x > 0.04:
+                w_eye = ellip_weight(q, Vector((ec.x, ec.y - 0.17, ec.z)), 0.25, 0.22, 0.19)
+                if w_eye > 0.015:
+                    dx = q.x - ec.x
+                    dz = q.z - ec.z
+                    ln = math.sqrt(dx * dx + dz * dz)
+                    if ln > 0.005:
+                        # Gentler horizontal corner stretch (0.036 vs 0.056) eliminates clipped outer-corner gaps!
+                        q.x += (dx / ln) * 0.036 * w_eye
+                        q.z += (dz / ln) * 0.100 * w_eye
+
+        # 2. ANATOMICAL SKIN VOLUME & SUBTLE LINING (gives real physical thickness & lush rolled eyelids!)
+        for side in (-1.0, 1.0):
+            ec = Vector((side * 0.296, -1.39, 16.295))
+            # (a) Soft rolled fleshy upper & lower eyelid margin hugging the obsidian cornea seamlessly!
+            w_up_roll = ellip_weight(q, Vector((ec.x, ec.y - 0.01, ec.z + 0.165)), 0.22, 0.13, 0.046)
+            q.y -= 0.016 * w_up_roll
+            # Delicate upper eyelid crease fold (supratarsal shelf)
+            w_crease = ellip_weight(q, Vector((ec.x, ec.y, ec.z + 0.232)), 0.24, 0.14, 0.044)
+            q.y += 0.019 * w_crease
+            # Subtle brow-bone volume ridge just above the eyelid crease
+            w_brow_vol = ellip_weight(q, Vector((ec.x, ec.y - 0.02, ec.z + 0.305)), 0.27, 0.16, 0.068)
+            q.y -= 0.023 * w_brow_vol
+
+            # (b) Soft lower-eyelid pillow cushion ("aegyo-sal" warmth beneath the big black eyes!)
+            w_lo_pil = ellip_weight(q, Vector((ec.x, ec.y - 0.01, ec.z - 0.200)), 0.22, 0.14, 0.048)
+            q.y -= 0.022 * w_lo_pil
+            # Delicate tear-trough / cheek transition shadow just below the lower pillow
+            w_trough = ellip_weight(q, Vector((ec.x - side * 0.04, ec.y, ec.z - 0.265)), 0.19, 0.14, 0.040)
+            q.y += 0.011 * w_trough
+
+            # (c) Plump baby-apple Memoji cheeks with lush malar volume
+            wc = ellip_weight(q, Vector((side * 0.56, -1.27, 15.96)), 0.45, 0.43, 0.35)
+            q.x += side * 0.092 * wc
+            q.y -= 0.072 * wc
+            q.z += 0.022 * wc
+
+            # (c2) Soft rounded lower-cheek / chibi baby-jowl fullness (replaces pointy V-jaw with plush curve!)
+            wj = ellip_weight(q, Vector((side * 0.44, -1.24, 15.66)), 0.36, 0.36, 0.28)
+            q.x += side * 0.072 * wj
+            q.y -= 0.042 * wj
+
+            # (d) Subtle nasolabial / smile-line dimple contour (realistic skin volume around mouth!)
+            w_nl = ellip_weight(q, Vector((side * 0.28, -1.48, 15.81)), 0.075, 0.12, 0.095)
+            q.y += 0.009 * w_nl
+
+        # (e) Soft philtrum dimple above Cupid's bow + plush subtle lip volume roll!
+        w_phil = ellip_weight(q, Vector((0.0, -1.58, 15.83)), 0.045, 0.10, 0.052)
+        q.y += 0.013 * w_phil
+        # Upper & lower lip plush vermilion cushion
+        w_up_lip = ellip_weight(q, Vector((0.0, -1.60, 15.775)), 0.18, 0.10, 0.030)
+        w_lo_lip = ellip_weight(q, Vector((0.0, -1.57, 15.675)), 0.17, 0.10, 0.036)
+        q.y -= 0.018 * w_up_lip + 0.016 * w_lo_lip
+        # Subtle labiomental crease below lower lip (gives chin real sculpted volume!)
+        w_ment = ellip_weight(q, Vector((0.0, -1.52, 15.585)), 0.14, 0.11, 0.038)
+        q.y += 0.014 * w_ment
+
+        # 3. Plush rounded chibi chin (shorter, wider baby-apple curve seamlessly merging into dome!)
+        w_chin = ellip_weight(q, Vector((0.0, -1.30, 15.38)), 0.42, 0.40, 0.30)
+        q.x *= (1.0 + 0.22 * w_chin)
+        q.z += 0.088 * w_chin
+        q.y += 0.022 * w_chin
+
+        # 4. Fuller rounded vinyl chibi forehead dome
+        w_fore = ellip_weight(q, Vector((0.0, -1.34, 16.88)), 0.64, 0.46, 0.44)
+        q.y -= 0.062 * w_fore
+        q.z += 0.028 * w_fore
+
+        # 5. Petite, uplifted chibi button nose (slightly narrower wings, sweet rounded tip!)
+        w_nose = ellip_weight(q, Vector((0.0, -1.70, 16.03)), 0.18, 0.21, 0.14)
+        q.x *= (1.0 - 0.09 * w_nose)
+        q.z += 0.036 * w_nose
+        q.y += 0.025 * w_nose
+
+        # 6. STRONGER BACK-OF-HEAD BLOCK SILHOUETTE ESSENCE!
+        for side in (-1.0, 1.0):
+            # Twin top swept-back crests (rear upper corners, y > -0.25)
+            w_top_cr = ellip_weight(q, Vector((side * 0.78, 0.38, 17.30)), 0.56, 0.85, 0.52)
+            q.x += side * 0.130 * w_top_cr
+            q.z += 0.078 * w_top_cr
+            q.y += 0.062 * w_top_cr
+            # Secondary mid-rear swept crests (behind ears, y > 0.10)
+            w_mid_cr = ellip_weight(q, Vector((side * 0.85, 0.52, 16.46)), 0.50, 0.72, 0.42)
+            q.x += side * 0.118 * w_mid_cr
+            q.y += 0.055 * w_mid_cr
+
+        if orig_n is not None:
+            for side in (-1.0, 1.0):
+                w_cr = ellip_weight(q, Vector((side * 0.74, 0.22, 17.24)), 0.52, 0.78, 0.48)
+                w_ear = ellip_weight(q, Vector((side * 1.12, -0.05, 16.06)), 0.45, 0.55, 0.38)
+                inflate = 0.044 * w_cr + 0.028 * w_ear
+                if inflate > 1e-4:
+                    q += orig_n * inflate
+
+        # 7. Friendly warm micro-smile at rest
+        for side in (-1.0, 1.0):
+            w_mc = ellip_weight(q, Vector((side * 0.22, -1.52, 15.74)), 0.11, 0.12, 0.09)
+            q.z += 0.020 * w_mc
+
+    return q
+
+for i, v in enumerate(head_obj.data.vertices):
+    v.co = animoji_sculpt_point(v.co, is_head=True, is_inner=is_inner_v[i], orig_n=orig_normals[i])
+head_obj.data.update()
+
+for o in [teeth_upper_obj, teeth_lower_obj, gum_upper_obj, gum_lower_obj, tongue_obj, mouth_dome_obj]:
+    for v in o.data.vertices:
+        v.co = animoji_sculpt_point(v.co, is_head=False, is_inner=True)
+    o.data.update()
+
+# Seat Teeth & Gums seamlessly inside mouth (wider arch eliminates side openings behind fangs!)
+for o in [teeth_upper_obj, gum_upper_obj]:
+    for v in o.data.vertices:
+        v.co.x *= 0.93
+        v.co.z += 0.044
+        v.co.y += 0.014
+    o.data.update()
+
+for o in [teeth_lower_obj, gum_lower_obj]:
+    for v in o.data.vertices:
+        v.co.x *= 0.92
+        v.co.z += 0.032
+        v.co.y += 0.012
+    o.data.update()
+
+for v in tongue_obj.data.vertices:
+    v.co.z += 0.018
+    v.co.y += 0.020
+tongue_obj.data.update()
+
+# Fuller glossy obsidian ellipsoid eyes filling the organic eye sockets cleanly corner-to-corner!
+eye_l_center = animoji_sculpt_point(eye_l_center_src, is_head=False)
+eye_r_center = animoji_sculpt_point(eye_r_center_src, is_head=False)
+eye_radii = Vector((
+    eye_l_radii_src.x * 1.39,   # full corner-to-corner socket fill (zero clipped black gap!)
+    eye_l_radii_src.y * 1.11,   # lush glossy cornea depth still safely cleared by smooth lid shell!
+    eye_l_radii_src.z * 1.35,
+))
+
+MOUTH_Z = animoji_sculpt_point(Vector((0.0, -1.56, 15.651)), is_head=False).z
+MOUTH_Y = animoji_sculpt_point(Vector((0.0, -1.56, 15.651)), is_head=False).y
+JAW_PIVOT = animoji_sculpt_point(Vector((0.0, -0.52, 16.05)), is_head=False)
+EYE_L = eye_l_center.copy()
+EYE_R = eye_r_center.copy()
+BROW_Z = EYE_L.z + 0.31
+MOUTH_HALF_W = 0.22
+
+# =========================================================
+# POST-SCULPT SMOOTHING PASSES:
+#   1) 18 passes on bottom chin & underside dome -> GLASS-SMOOTH CHIN!
+#   2) 6 passes on inner mouth & inner lip transition -> SILKY INSIDE LIPS!
+#   3) 2 gentle passes on broad outer skin (preserving delicate sculpted lining!)
+# =========================================================
+bm_s = bmesh.new()
+bm_s.from_mesh(head_obj.data)
+bm_s.verts.ensure_lookup_table()
+
+chin_verts_post = [
+    v for v in bm_s.verts
+    if v.index in chin_underside_idx or (v.co.z < MOUTH_Z - 0.16 and not is_inner_v[v.index])
+]
+for _ in range(18):
+    bmesh.ops.smooth_vert(bm_s, verts=chin_verts_post, factor=0.45, use_axis_x=True, use_axis_y=True, use_axis_z=True)
+
+inner_lip_verts_post = [
+    v for v in bm_s.verts
+    if is_inner_v[v.index] or (mouth_transition_dist.get(v.index, 99) <= 2 and v.co.y > -1.56)
+]
+for _ in range(6):
+    bmesh.ops.smooth_vert(bm_s, verts=inner_lip_verts_post, factor=0.40, use_axis_x=True, use_axis_y=True, use_axis_z=True)
+
+# 4 gentle smoothing passes right around eye socket rims so corners curve organically (zero sharp clipped crease!)
+eye_rim_verts_post = [v for v in bm_s.verts if rim_weights[v.index] > 0.05]
+for _ in range(4):
+    bmesh.ops.smooth_vert(bm_s, verts=eye_rim_verts_post, factor=0.35, use_axis_x=True, use_axis_y=True, use_axis_z=True)
+
+broad_outer = [
+    v for v in bm_s.verts
+    if not is_inner_v[v.index]
+    and lid_roles[v.index] == 0
+    and not (abs(v.co.x) < 0.28 and abs(v.co.z - MOUTH_Z) < 0.13 and v.co.y < -1.35)
+]
+for _ in range(2):
+    bmesh.ops.smooth_vert(bm_s, verts=broad_outer, factor=0.26, use_axis_x=True, use_axis_y=True, use_axis_z=True)
+
+bmesh.ops.recalc_face_normals(bm_s, faces=bm_s.faces)
+bm_s.to_mesh(head_obj.data)
+bm_s.free()
+head_obj.data.update()
+
+for o in [head_obj, teeth_upper_obj, teeth_lower_obj, gum_upper_obj, gum_lower_obj, tongue_obj, mouth_dome_obj]:
+    for p in o.data.polygons:
+        p.use_smooth = True
+
+# =========================================================
+# 8. PURE GLOSSY BLACK ELLIPSOID EYES
+# =========================================================
+def create_black_animoji_eye(name, center, radii):
+    bpy.ops.mesh.primitive_uv_sphere_add(segments=48, ring_count=32, radius=1.0, location=(0, 0, 0))
+    eye = bpy.context.active_object
+    eye.name = name
+    for v in eye.data.vertices:
+        v.co.x *= radii.x
+        v.co.y *= radii.y
+        v.co.z *= radii.z
+    eye.data.update()
+    for p in eye.data.polygons:
+        p.use_smooth = True
+
+    mat_eye = bpy.data.materials.get("BlackAnimojiEye") or bpy.data.materials.new("BlackAnimojiEye")
+    mat_eye.use_nodes = True
+    b = mat_eye.node_tree.nodes.get("Principled BSDF")
+    if b:
+        b.inputs["Base Color"].default_value = (0.003, 0.004, 0.006, 1.0)
+        b.inputs["Roughness"].default_value = 0.016
+        if "IOR" in b.inputs:
+            b.inputs["IOR"].default_value = 1.48
+        if "Coat Weight" in b.inputs:
+            b.inputs["Coat Weight"].default_value = 1.0
+        if "Coat Roughness" in b.inputs:
+            b.inputs["Coat Roughness"].default_value = 0.01
+
+    eye.data.materials.clear()
+    eye.data.materials.append(mat_eye)
+    # Nestled forward (+0.008 instead of +0.025) so cornea fills the rolled eye socket seamlessly!
+    eye.location = center + Vector((0.0, 0.008, 0.0))
+    return eye
+
+eye_l_obj = create_black_animoji_eye("EyeLeft", EYE_L, eye_radii)
+eye_r_obj = create_black_animoji_eye("EyeRight", EYE_R, eye_radii)
+
+# =========================================================
+# 9. REAL 3D RAY-TRACED BVH AMBIENT OCCLUSION + SUBSURFACE VERTEX COLORS!
+# =========================================================
+bvh_verts = []
+bvh_polys = []
+v_off = 0
+for o in [head_obj, eye_l_obj, eye_r_obj, teeth_upper_obj, teeth_lower_obj, gum_upper_obj, gum_lower_obj, tongue_obj]:
+    loc = o.location
+    for v in o.data.vertices:
+        bvh_verts.append(v.co + loc)
+    for p in o.data.polygons:
+        bvh_polys.append(tuple(vi + v_off for vi in p.vertices))
+    v_off += len(o.data.vertices)
+
+scene_bvh = BVHTree.FromPolygons(bvh_verts, bvh_polys, all_triangles=False)
+
+# Also build a head-only BVH for exact surface ray-casting when fitting our bespoke 3D accessories!
+head_bvh = BVHTree.FromPolygons(
+    [v.co.copy() for v in head_obj.data.vertices],
+    [tuple(p.vertices) for p in head_obj.data.polygons],
+    all_triangles=False,
+)
+
+HEMI_DIRS = []
+N_RAYS = 28
+golden = math.pi * (3.0 - math.sqrt(5.0))
+for k in range(N_RAYS):
+    z_h = (k + 0.5) / N_RAYS
+    r_h = math.sqrt(max(0.0, 1.0 - z_h * z_h))
+    theta = golden * k
+    HEMI_DIRS.append(Vector((math.cos(theta) * r_h, math.sin(theta) * r_h, z_h)))
+
+def compute_bvh_ao(mesh_obj, max_dist=0.58):
+    mesh = mesh_obj.data
+    loc = mesh_obj.location
+    ao_vals = [1.0] * len(mesh.vertices)
+    up_ref = Vector((0.0, 0.0, 1.0))
+    alt_ref = Vector((1.0, 0.0, 0.0))
+
+    for i, v in enumerate(mesh.vertices):
+        n = v.normal.normalized()
+        if n.length_squared < 0.5:
+            continue
+        ref = alt_ref if abs(n.dot(up_ref)) > 0.92 else up_ref
+        t1 = n.cross(ref).normalized()
+        t2 = n.cross(t1).normalized()
+        origin = v.co + loc + n * 0.004
+
+        occ = 0.0
+        for d in HEMI_DIRS:
+            ray_dir = t1 * d.x + t2 * d.y + n * d.z
+            hit_loc, _, _, hit_dist = scene_bvh.ray_cast(origin, ray_dir, max_dist)
+            if hit_loc is not None:
+                occ += (1.0 - hit_dist / max_dist) ** 1.2
+        ao_vals[i] = max(0.0, min(1.0, 1.0 - (occ / N_RAYS)))
+    return ao_vals
+
+print("Computing real 3D BVH ray-traced Ambient Occlusion & Subsurface Thickness...")
+head_ao_raw = compute_bvh_ao(head_obj, max_dist=0.60)
+head_ao = head_ao_raw[:]
+for _ in range(2):
+    nxt = head_ao[:]
+    for i, nbrs in enumerate(full_adj):
+        if nbrs:
+            nxt[i] = 0.45 * head_ao[i] + 0.55 * (sum(head_ao[j] for j in nbrs) / len(nbrs))
+    head_ao = nxt
+
+# Real 3D inward-hemisphere BVH Thickness ray-casting for true backlit Pixar Subsurface Scattering (SSS)!
+THICK_DIRS = []
+N_THICK = 14
+for k in range(N_THICK):
+    z_h = (k + 0.5) / N_THICK
+    r_h = math.sqrt(max(0.0, 1.0 - z_h * z_h))
+    theta = golden * k
+    THICK_DIRS.append(Vector((math.cos(theta) * r_h, math.sin(theta) * r_h, z_h)))
+
+def compute_bvh_thickness(mesh_obj, target_bvh, max_dist=1.40):
+    mesh = mesh_obj.data
+    vals = [0.0] * len(mesh.vertices)
+    up_ref = Vector((0.0, 0.0, 1.0))
+    alt_ref = Vector((1.0, 0.0, 0.0))
+    for i, v in enumerate(mesh.vertices):
+        n_in = -v.normal.normalized()
+        if n_in.length_squared < 0.5:
+            continue
+        ref = alt_ref if abs(n_in.dot(up_ref)) > 0.92 else up_ref
+        t1 = n_in.cross(ref).normalized()
+        t2 = n_in.cross(t1).normalized()
+        origin = v.co + n_in * 0.008
+        acc = 0.0
+        for d in THICK_DIRS:
+            ray_dir = t1 * d.x + t2 * d.y + n_in * d.z
+            hit_loc, _, _, hit_dist = target_bvh.ray_cast(origin, ray_dir, max_dist)
+            dist = hit_dist if hit_loc is not None else max_dist
+            acc += (1.0 - min(1.0, dist / max_dist)) ** 2.0
+        vals[i] = max(0.0, min(1.0, acc / N_THICK))
+    return vals
+
+head_sss_raw = compute_bvh_thickness(head_obj, head_bvh, max_dist=1.40)
+head_sss = head_sss_raw[:]
+for _ in range(3):
+    nxt = head_sss[:]
+    for i, nbrs in enumerate(full_adj):
+        if nbrs:
+            nxt[i] = 0.40 * head_sss[i] + 0.60 * (sum(head_sss[j] for j in nbrs) / len(nbrs))
+    head_sss = nxt
+
+teeth_u_ao = compute_bvh_ao(teeth_upper_obj, max_dist=0.28)
+teeth_l_ao = compute_bvh_ao(teeth_lower_obj, max_dist=0.28)
+tongue_ao = compute_bvh_ao(tongue_obj, max_dist=0.35)
+
+def set_vertex_colors(mesh_obj, color_fn, attr_name="Color"):
+    mesh = mesh_obj.data
+    col_attr = mesh.color_attributes.new(name=attr_name, type='BYTE_COLOR', domain='CORNER')
+    for poly in mesh.polygons:
+        for li in poly.loop_indices:
+            vi = mesh.loops[li].vertex_index
+            v = mesh.vertices[vi]
+            r, g, b = color_fn(vi, v.co, poly.index)
+            col_attr.data[li].color = (max(0.0, min(1.0, r)), max(0.0, min(1.0, g)), max(0.0, min(1.0, b)), 1.0)
+
+def head_vcol(vi, co, poly_idx):
+    ao = head_ao[vi]
+    if poly_idx in inner_mouth_face_idx:
+        # Deep velvety obsidian-maroon wet mouth interior (rich darkness behind teeth & fangs!)
+        depth = max(0.0, min(1.0, (co.y - (-1.56)) / 0.34))
+        lit = ((1.0 - depth) ** 2.6) * (0.14 + 0.86 * ao)
+        r = 0.003 + 0.058 * lit
+        g = 0.001 + 0.009 * lit
+        b = 0.002 + 0.014 * lit
+        return (r, g, b)
+    else:
+        shadow = 1.0 - ao
+        r = 1.0 - 0.17 * shadow
+        g = 1.0 - 0.23 * shadow
+        b = 1.0 - 0.21 * shadow
+
+        # Warm rosy subsurface tints on nose tip, ear tips & subtle lip contour
+        w_nose = ellip_weight(co, Vector((0.0, -1.70, 16.05)), 0.16, 0.18, 0.13)
+        w_ears = (
+            ellip_weight(co, Vector((1.15, -0.05, 16.05)), 0.42, 0.45, 0.34) +
+            ellip_weight(co, Vector((-1.15, -0.05, 16.05)), 0.42, 0.45, 0.34)
+        )
+        w_lip = ellip_weight(co, Vector((0.0, MOUTH_Y, MOUTH_Z)), 0.21, 0.11, 0.065)
+        warmth = min(1.0, 0.055 * w_nose + 0.072 * w_ears + 0.095 * w_lip)
+        g -= warmth * 0.62
+        b -= warmth * 0.52
+
+        # Crisp velvety lash-line shadow rim around big black eyes
+        rim = rim_weights[vi]
+        if rim > 0.01:
+            rim_dark = 1.0 - 0.28 * rim
+            r *= rim_dark
+            g *= rim_dark * 0.95
+            b *= rim_dark * 0.98
+
+        # Seamless wet-line darkening on inner mouth-fold skin
+        tr_d = mouth_transition_dist.get(vi, 99)
+        if tr_d <= 2 and co.y > -1.565:
+            blend = (3 - tr_d) / 3.0 * smoothstep(-1.57, -1.51, co.y)
+            r *= (1.0 - blend * 0.58)
+            g *= (1.0 - blend * 0.74)
+            b *= (1.0 - blend * 0.70)
+
+        return (r, g, b)
+
+def head_lookdev_vcol(vi, co, poly_idx):
+    # Packed COLOR_1 ("LookDev") channels for real-time WebGL PBR shader:
+    # R = real 3D ray-traced SSS translucency (ears, crests, nose wings, lip rims glow warm when rim-lit!)
+    # G = anatomical roughness variation (glossy nose/lips/cheeks/tearline vs satin-matte temples/crests/chin!)
+    # B = eyelid lash-line crease mask (crisp soft dark lash margin on ^ ^ happy & sleepy closed eyes!)
+    sss = head_sss[vi]
+    # Boost gentle organic translucency on ear tips & nostril wings
+    w_ear_t = (
+        ellip_weight(co, Vector((1.22, -0.05, 16.06)), 0.36, 0.42, 0.28) +
+        ellip_weight(co, Vector((-1.22, -0.05, 16.06)), 0.36, 0.42, 0.28)
+    )
+    w_nostril = ellip_weight(co, Vector((0.0, -1.68, 16.03)), 0.16, 0.16, 0.12)
+    sss = min(1.0, sss * 1.18 + 0.28 * w_ear_t + 0.18 * w_nostril)
+
+    # Anatomical roughness: 0.50 neutral; lower (glossy) on nose/lips/cheek apples/tearline; higher (matte) on crests/chin
+    rough = 0.54
+    w_gloss = (
+        0.30 * ellip_weight(co, Vector((0.0, -1.70, 16.05)), 0.15, 0.16, 0.12) +  # button nose tip
+        0.32 * ellip_weight(co, Vector((0.0, MOUTH_Y, MOUTH_Z)), 0.22, 0.12, 0.068) +  # plush lips
+        0.18 * ellip_weight(co, Vector((0.48, -1.36, 15.98)), 0.26, 0.24, 0.20) +  # left cheek apple
+        0.18 * ellip_weight(co, Vector((-0.48, -1.36, 15.98)), 0.26, 0.24, 0.20) +  # right cheek apple
+        0.24 * rim_weights[vi]  # glossy wet tearline rim
+    )
+    w_matte = (
+        0.22 * smoothstep(-0.2, 0.5, co.y) +  # softer matte rear head & crests
+        0.16 * smoothstep(15.65, 15.32, co.z)  # softer velvet underside chin
+    )
+    rough = max(0.18, min(0.86, rough - w_gloss + w_matte))
+
+    lash = min(1.0, rim_weights[vi] * 1.35)
+    return (sss, rough, lash)
+
+set_vertex_colors(head_obj, head_vcol, attr_name="Color")
+
+# Store LookDev (R=SSS translucency, G=anatomical roughness, B=lash-line crease) as a custom glTF attribute `_LOOKDEV`!
+# This avoids Blender 5.2's multi-color-attribute bug and preserves 100% lossless COLOR_0 + Draco compression!
+ld_attr = head_obj.data.attributes.new(name="_LOOKDEV", type='FLOAT_VECTOR', domain='POINT')
+for vi, v in enumerate(head_obj.data.vertices):
+    sss, rough, lash = head_lookdev_vcol(vi, v.co, -1)
+    if is_inner_v[vi]:
+        sss, rough, lash = 0.0, 0.35, 0.0
+    ld_attr.data[vi].vector = (sss, rough, lash)
+
+tg_ys_sc = [v.co.y for v in tongue_obj.data.vertices]
+tg_y_min, tg_y_max = min(tg_ys_sc), max(tg_ys_sc)
+
+def tongue_vcol(vi, co, poly_idx):
+    t_front = max(0.0, min(1.0, (tg_y_max - co.y) / max(1e-4, tg_y_max - tg_y_min)))
+    groove_ao = 1.0 - 0.22 * math.exp(-(co.x * co.x) / 0.0017)
+    bvh_factor = 0.45 + 0.55 * tongue_ao[vi]
+    r = (0.30 + 0.70 * (t_front ** 0.75)) * groove_ao * bvh_factor
+    g = (0.10 + 0.84 * (t_front ** 1.15)) * groove_ao * bvh_factor
+    b = (0.15 + 0.80 * (t_front ** 1.05)) * groove_ao * bvh_factor
+    return (r, g, b)
+
+set_vertex_colors(tongue_obj, tongue_vcol)
+
+def make_teeth_vcol(is_upper, ao_arr):
+    zs = [v.co.z for v in (teeth_upper_obj if is_upper else teeth_lower_obj).data.vertices]
+    zmin, zmax = min(zs), max(zs)
+    def fn(vi, co, poly_idx):
+        t_tip = (zmax - co.z) / max(1e-4, zmax - zmin) if is_upper else (co.z - zmin) / max(1e-4, zmax - zmin)
+        back_ao = 1.0 - 0.28 * max(0.0, min(1.0, (co.y - (-1.47)) / 0.15))
+        ax = abs(co.x)
+        groove_dim = 0.0
+        if is_upper and ax < 0.145:
+            groove_dim = 0.12 * (
+                math.exp(-((co.x) / 0.009) ** 2) +
+                math.exp(-((ax - 0.068) / 0.009) ** 2) +
+                math.exp(-((ax - 0.132) / 0.009) ** 2)
+            )
+        shade = (0.72 + 0.28 * min(1.0, t_tip * 1.45)) * back_ao * (0.65 + 0.35 * ao_arr[vi]) * (1.0 - groove_dim)
+        return (shade, shade * 0.985, shade * 0.965)
+    return fn
+
+set_vertex_colors(teeth_upper_obj, make_teeth_vcol(True, teeth_u_ao))
+set_vertex_colors(teeth_lower_obj, make_teeth_vcol(False, teeth_l_ao))
+
+def gum_vcol(vi, co, poly_idx):
+    back_ao = 1.0 - 0.55 * max(0.0, min(1.0, (co.y - (-1.47)) / 0.16))
+    return (back_ao, back_ao * 0.80, back_ao * 0.85)
+
+set_vertex_colors(gum_upper_obj, gum_vcol)
+set_vertex_colors(gum_lower_obj, gum_vcol)
+set_vertex_colors(mouth_dome_obj, lambda vi, co, pi: (0.003, 0.001, 0.002))
+
+def connect_vcol_to_mat(mat, tint=(1.0, 1.0, 1.0)):
+    nt = mat.node_tree
+    bsdf = nt.nodes.get("Principled BSDF")
+    if not bsdf:
+        return
+    vc_node = nt.nodes.new("ShaderNodeVertexColor")
+    vc_node.layer_name = "Color"
+    if tint == (1.0, 1.0, 1.0):
+        nt.links.new(vc_node.outputs["Color"], bsdf.inputs["Base Color"])
+    else:
+        mix = nt.nodes.new("ShaderNodeMix")
+        mix.data_type = 'RGBA'
+        mix.blend_type = 'MULTIPLY'
+        mix.inputs["Factor"].default_value = 1.0
+        mix.inputs["B"].default_value = (tint[0], tint[1], tint[2], 1.0)
+        nt.links.new(vc_node.outputs["Color"], mix.inputs["A"])
+        nt.links.new(mix.outputs["Result"], bsdf.inputs["Base Color"])
+
+# =========================================================
+# 10. ASSIGN HEAD MATERIALS
+# =========================================================
+mat_skin = bpy.data.materials.new("FetumojiSkin")
+mat_skin.use_nodes = True
+bsdf = mat_skin.node_tree.nodes.get("Principled BSDF")
+if bsdf:
+    bsdf.inputs["Roughness"].default_value = 0.34
+    if "Coat Weight" in bsdf.inputs:
+        bsdf.inputs["Coat Weight"].default_value = 0.18
+    if "Subsurface Weight" in bsdf.inputs:
+        bsdf.inputs["Subsurface Weight"].default_value = 0.12
+    if "Subsurface Scale" in bsdf.inputs:
+        bsdf.inputs["Subsurface Scale"].default_value = 0.025
+    if "Subsurface Radius" in bsdf.inputs:
+        bsdf.inputs["Subsurface Radius"].default_value = (1.0, 0.45, 0.35)
+connect_vcol_to_mat(mat_skin, (0.95, 0.96, 0.98))
+
+mat_mouth_in = bpy.data.materials.new("MouthInterior")
+mat_mouth_in.use_nodes = True
+bsdf_m = mat_mouth_in.node_tree.nodes.get("Principled BSDF")
+if bsdf_m:
+    bsdf_m.inputs["Roughness"].default_value = 0.34
+    if "Coat Weight" in bsdf_m.inputs:
+        bsdf_m.inputs["Coat Weight"].default_value = 0.55
+connect_vcol_to_mat(mat_mouth_in, (1.0, 1.0, 1.0))
+
+head_obj.data.materials.clear()
+head_obj.data.materials.append(mat_skin)
+head_obj.data.materials.append(mat_mouth_in)
+
+for poly in head_obj.data.polygons:
+    poly.material_index = 1 if poly.index in inner_mouth_face_idx else 0
+
+mat_mouth_void = bpy.data.materials.new("MouthVoidMat")
+mat_mouth_void.use_nodes = True
+bsdf_mv = mat_mouth_void.node_tree.nodes.get("Principled BSDF")
+if bsdf_mv:
+    bsdf_mv.inputs["Base Color"].default_value = (0.002, 0.0004, 0.0008, 1.0)
+    bsdf_mv.inputs["Roughness"].default_value = 0.96
+    if "Coat Weight" in bsdf_mv.inputs:
+        bsdf_mv.inputs["Coat Weight"].default_value = 0.0
+    if "Specular IOR Level" in bsdf_mv.inputs:
+        bsdf_mv.inputs["Specular IOR Level"].default_value = 0.02
+
+mouth_dome_obj.data.materials.clear()
+mouth_dome_obj.data.materials.append(mat_mouth_void)
+
+mat_teeth = bpy.data.materials.new("TeethMat")
+mat_teeth.use_nodes = True
+bsdf_t = mat_teeth.node_tree.nodes.get("Principled BSDF")
+if bsdf_t:
+    bsdf_t.inputs["Roughness"].default_value = 0.10
+    if "Coat Weight" in bsdf_t.inputs:
+        bsdf_t.inputs["Coat Weight"].default_value = 0.90
+connect_vcol_to_mat(mat_teeth, (0.99, 0.985, 0.975))
+
+for t_obj in [teeth_upper_obj, teeth_lower_obj]:
+    t_obj.data.materials.clear()
+    t_obj.data.materials.append(mat_teeth)
+
+connect_vcol_to_mat(gum_upper_obj.data.materials[0], (0.72, 0.22, 0.33))
+connect_vcol_to_mat(tongue_obj.data.materials[0], (0.95, 0.36, 0.48))
+
+# =========================================================
+# 11. DELTA-SMOOTHED BLENDSHAPES (BLINKS, JAW, SMILE, ETC.)
+# =========================================================
+head_obj.shape_key_add(name="Basis", from_mix=False)
+basis_coords = [v.co.copy() for v in head_obj.data.vertices]
+
+def add_head_sk(name, deform_fn, smooth_passes=0):
+    sk = head_obj.shape_key_add(name=name, from_mix=False)
+    sk.value = 0.0
+    deltas = [deform_fn(i, co) for i, co in enumerate(basis_coords)]
+    if smooth_passes > 0:
+        for _ in range(smooth_passes):
+            new_d = [d.copy() for d in deltas]
+            for i, d in enumerate(deltas):
+                if d.length_squared > 1e-8:
+                    nbrs = adj[i]  # respects lip seam!
+                    if nbrs:
+                        avg = sum((deltas[j] for j in nbrs), Vector()) / len(nbrs)
+                        new_d[i] = d * 0.55 + avg * 0.45
+            deltas = new_d
+    for i, d in enumerate(deltas):
+        # Threshold sub-millimeter noise to exact 0 so glTF uses ultra-compact SPARSE morph accessors!
+        if d.length > 0.0012:
+            sk.data[i].co = basis_coords[i] + d
+    return sk
+
+# --- 11A. ULTRA-SMOOTH ZERO-CLIPPING BLINK, ^ ^ HAPPY ARC & ︶ ︶ SLEEPY ARC ---
+eye_close_z_base = animoji_sculpt_point(Vector((0.28, -1.39, 16.265)), is_head=False).z
+
+def eye_close_curve(abs_x, mode="neutral"):
+    t = max(0.0, min(1.0, (abs_x - 0.10) / 0.42))
+    base = eye_close_z_base - 0.012 + 0.032 * t
+    if mode == "happy":
+        # Joyful upward-arched Pixar/anime crescent (^ ^) for Laugh, Wink & Cheeky!
+        return base + 0.074 * (math.sin(t * math.pi) ** 1.15)
+    elif mode == "sleepy":
+        # Cozy downward-curving crescent (︶ ︶) for Sleepy & Kiss!
+        return base - 0.038 * (math.sin(t * math.pi) ** 1.15)
+    return base + 0.016 * math.sin(t * math.pi)
+
+def add_smooth_eye_blink(name, side, mode="neutral"):
+    ec = eye_l_obj.location if side > 0 else eye_r_obj.location
+    shell_r = Vector((eye_radii.x + 0.026, eye_radii.y + 0.032, eye_radii.z + 0.026))
+
+    sk = head_obj.shape_key_add(name=name, from_mix=False)
+    sk.value = 0.0
+
+    coords = [co.copy() for co in basis_coords]
+    moved_upper = []
+    moved_lower = []
+
+    for i, p in enumerate(basis_coords):
+        role = lid_roles[i]
+        if role == 0 or is_inner_v[i] or side * p.x < 0.04:
+            continue
+        ax = abs(p.x)
+        tx = (ax - 0.08) / 0.45
+        if tx <= 0.0 or tx >= 1.0:
+            continue
+        wx = math.sin(tx * math.pi) ** 0.68
+        z_target = eye_close_curve(ax, mode=mode)
+        wy = smoothstep(-1.14, -1.28, p.y)
+        if wy <= 1e-4:
+            continue
+
+        cand = p.copy()
+        if role == +1:
+            dz_above = max(0.0, p.z - z_target)
+            wz = math.exp(-((dz_above / 0.28) ** 2) * 1.45)
+            new_z = p.z - dz_above * min(1.0, wx * wy * wz * 1.24)
+            cand.z = max(z_target + 0.002, new_z)
+            cand.y -= (p.z - cand.z) * 0.24
+            moved_upper.append(i)
+        else:
+            dz_below = max(0.0, z_target - p.z)
+            wz = math.exp(-((dz_below / 0.22) ** 2) * 1.50)
+            lift_gain = 1.08 if mode == "happy" else 0.90
+            new_z = p.z + dz_below * min(1.0, wx * wy * wz * lift_gain)
+            cand.z = min(z_target - 0.002, new_z)
+            # In happy ^ ^ close, gently plump the lower-lid cheek pillow forward for Pixar warmth!
+            fwd = 0.30 if mode == "happy" else 0.22
+            cand.y -= (cand.z - p.z) * fwd
+            moved_lower.append(i)
+        coords[i] = cand
+
+    deltas = [coords[i] - basis_coords[i] for i in range(len(basis_coords))]
+    for _ in range(5):
+        new_d = [d.copy() for d in deltas]
+        for group, role_val in [(moved_upper, +1), (moved_lower, -1)]:
+            for i in group:
+                nbrs = [j for j in full_adj[i] if lid_roles[j] == role_val or lid_roles[j] == 0]
+                if nbrs:
+                    avg_d = sum((deltas[j] for j in nbrs), Vector()) / len(nbrs)
+                    new_d[i] = deltas[i] * 0.42 + avg_d * 0.58
+        deltas = new_d
+
+    for i in moved_upper + moved_lower:
+        cand = basis_coords[i] + deltas[i]
+        z_t = eye_close_curve(abs(cand.x), mode=mode)
+        if lid_roles[i] == +1:
+            cand.z = max(z_t + 0.002, cand.z)
+        else:
+            cand.z = min(z_t - 0.002, cand.z)
+
+        rel = cand - ec
+        if rel.y < 0.0:
+            norm_d = math.sqrt(
+                (rel.x / shell_r.x) ** 2 +
+                (rel.y / shell_r.y) ** 2 +
+                (rel.z / shell_r.z) ** 2
+            )
+            if norm_d < 1.0 and norm_d > 1e-4:
+                under = 1.0 - (rel.x / shell_r.x) ** 2 - (rel.z / shell_r.z) ** 2
+                if under > 0.0:
+                    y_safe = ec.y - shell_r.y * math.sqrt(under)
+                    cand.y = min(cand.y, y_safe)
+        sk.data[i].co = cand
+
+    return sk
+
+add_smooth_eye_blink("eyeBlinkLeft", +1, mode="neutral")
+add_smooth_eye_blink("eyeBlinkRight", -1, mode="neutral")
+add_smooth_eye_blink("eyeHappyLeft", +1, mode="happy")
+add_smooth_eye_blink("eyeHappyRight", -1, mode="happy")
+add_smooth_eye_blink("eyeSleepyLeft", +1, mode="sleepy")
+add_smooth_eye_blink("eyeSleepyRight", -1, mode="sleepy")
+
+def make_eye_wide(side):
+    ec = eye_l_obj.location if side > 0 else eye_r_obj.location
+    def fn(i, p):
+        if lid_roles[i] != +1 or is_inner_v[i] or side * p.x < 0.05:
+            return Vector()
+        w_up = ellip_weight(p, Vector((ec.x, ec.y - 0.18, ec.z + 0.17)), 0.26, 0.23, 0.17)
+        return Vector((0.0, 0.008 * w_up, 0.075 * w_up))
+    return fn
+
+add_head_sk("eyeWideLeft", make_eye_wide(+1))
+add_head_sk("eyeWideRight", make_eye_wide(-1))
+
+def make_eye_squint(side):
+    ec = eye_l_obj.location if side > 0 else eye_r_obj.location
+    def fn(i, p):
+        if is_inner_v[i] or p.y > ec.y + 0.05 or side * p.x < 0.05:
+            return Vector()
+        w = ellip_weight(p, Vector((ec.x + side * 0.03, ec.y - 0.18, ec.z - 0.18)), 0.28, 0.25, 0.17)
+        return Vector((-side * 0.012 * w, -0.020 * w, 0.082 * w))
+    return fn
+
+add_head_sk("eyeSquintLeft", make_eye_squint(+1))
+add_head_sk("eyeSquintRight", make_eye_squint(-1))
+
+# --- 11B. ORGANIC BROW-RIDGE MOTION ---
+def fn_brow_inner_up(i, p):
+    if is_inner_v[i] or p.y > -0.90:
+        return Vector()
+    w = ellip_weight(p, Vector((0.0, -1.42, BROW_Z)), 0.39, 0.31, 0.24)
+    return Vector((0.0, -0.014 * w, 0.105 * w))
+
+add_head_sk("browInnerUp", fn_brow_inner_up)
+
+def make_brow_down(side):
+    def fn(i, p):
+        if is_inner_v[i] or p.y > -0.90 or side * p.x < -0.04:
+            return Vector()
+        w = ellip_weight(p, Vector((side * 0.27, -1.42, BROW_Z - 0.02)), 0.32, 0.29, 0.23)
+        return Vector((-side * 0.028 * w, -0.032 * w, -0.100 * w))
+    return fn
+
+add_head_sk("browDownLeft", make_brow_down(+1))
+add_head_sk("browDownRight", make_brow_down(-1))
+
+def make_brow_outer_up(side):
+    def fn(i, p):
+        if is_inner_v[i] or p.y > -0.90 or side * p.x < 0.04:
+            return Vector()
+        w = ellip_weight(p, Vector((side * 0.43, -1.34, BROW_Z + 0.02)), 0.29, 0.29, 0.23)
+        return Vector((side * 0.01 * w, -0.01 * w, 0.098 * w))
+    return fn
+
+add_head_sk("browOuterUpLeft", make_brow_outer_up(+1))
+add_head_sk("browOuterUpRight", make_brow_outer_up(-1))
+
+# --- 11C. DELTA-SMOOTHED JAW OPEN & EXPRESSIVE ANIMOJI MOUTH ---
+JAW_OPEN_DEG = 24.0
+jaw_rot = Matrix.Rotation(math.radians(JAW_OPEN_DEG), 3, 'X')
+
+def fn_jaw_open(i, p):
+    w = jaw_weights[i]
+    delta = Vector()
+    if w > 1e-4:
+        rel = p - JAW_PIVOT
+        rot_p = JAW_PIVOT + (jaw_rot @ rel)
+        delta += (rot_p - p) * w
+    if w < 0.12 and not is_inner_v[i] and p.y < -1.32:
+        w_up = ellip_weight(p, Vector((0.0, MOUTH_Y, MOUTH_Z + 0.045)), 0.20, 0.18, 0.085)
+        delta += Vector((0.0, -0.012 * w_up, 0.038 * w_up))
+    return delta
+
+add_head_sk("jawOpen", fn_jaw_open, smooth_passes=4)
+
+def make_jaw_side(side):
+    def fn(i, p):
+        return Vector((side * 0.09 * jaw_weights[i], 0.0, 0.0))
+    return fn
+
+add_head_sk("jawLeft", make_jaw_side(+1))
+add_head_sk("jawRight", make_jaw_side(-1))
+
+def make_mouth_smile(side):
+    corner = Vector((side * MOUTH_HALF_W, MOUTH_Y + 0.05, MOUTH_Z))
+    def fn(i, p):
+        if p.y > -0.95:
+            return Vector()
+        w = ellip_weight(p, corner, 0.27, 0.25, 0.20)
+        wc = ellip_weight(p, Vector((side * 0.45, -1.34, 15.96)), 0.36, 0.29, 0.25)
+        w_ul = 0.0
+        if jaw_weights[i] < 0.15 and not is_inner_v[i] and side * p.x > -0.04:
+            w_ul = ellip_weight(p, Vector((side * 0.10, MOUTH_Y, MOUTH_Z + 0.038)), 0.20, 0.16, 0.078)
+        # Soft corner rounding prevents triangular pinching when stacked with wide jawOpen!
+        corner_round_y = 0.062 * w - 0.042 * wc - 0.012 * w_ul
+        return Vector((
+            side * (0.098 * w + 0.032 * wc),
+            corner_round_y,
+            0.120 * w + 0.065 * wc + 0.030 * w_ul
+        ))
+    return fn
+
+add_head_sk("mouthSmileLeft", make_mouth_smile(+1), smooth_passes=3)
+add_head_sk("mouthSmileRight", make_mouth_smile(-1), smooth_passes=3)
+
+def make_mouth_frown(side):
+    corner = Vector((side * MOUTH_HALF_W, MOUTH_Y + 0.05, MOUTH_Z))
+    def fn(i, p):
+        if p.y > -0.95:
+            return Vector()
+        w = ellip_weight(p, corner, 0.25, 0.23, 0.19)
+        return Vector((-side * 0.022 * w, 0.018 * w, -0.098 * w))
+    return fn
+
+add_head_sk("mouthFrownLeft", make_mouth_frown(+1), smooth_passes=2)
+add_head_sk("mouthFrownRight", make_mouth_frown(-1), smooth_passes=2)
+
+def fn_mouth_pucker(i, p):
+    if p.y > -1.0:
+        return Vector()
+    w = ellip_weight(p, Vector((0.0, MOUTH_Y, MOUTH_Z)), 0.32, 0.25, 0.18)
+    return Vector((-p.x * 0.31 * w, -0.120 * w, 0.008 * w))
+
+add_head_sk("mouthPucker", fn_mouth_pucker, smooth_passes=2)
+
+def fn_mouth_funnel(i, p):
+    if p.y > -1.0:
+        return Vector()
+    w = ellip_weight(p, Vector((0.0, MOUTH_Y, MOUTH_Z)), 0.30, 0.25, 0.18)
+    sign = 1.0 - 2.0 * jaw_weights[i]
+    return Vector((-p.x * 0.18 * w, -0.098 * w, 0.044 * sign * w))
+
+add_head_sk("mouthFunnel", fn_mouth_funnel, smooth_passes=2)
+
+def make_mouth_side(side):
+    def fn(i, p):
+        if p.y > -1.0:
+            return Vector()
+        w = ellip_weight(p, Vector((0.0, MOUTH_Y, MOUTH_Z)), 0.34, 0.24, 0.20)
+        return Vector((side * 0.10 * w, 0.0, 0.0))
+    return fn
+
+add_head_sk("mouthLeft", make_mouth_side(+1))
+add_head_sk("mouthRight", make_mouth_side(-1))
+
+def make_mouth_stretch(side):
+    corner = Vector((side * MOUTH_HALF_W, MOUTH_Y + 0.05, MOUTH_Z))
+    def fn(i, p):
+        if p.y > -1.0:
+            return Vector()
+        w = ellip_weight(p, corner, 0.24, 0.22, 0.17)
+        return Vector((side * 0.090 * w, 0.036 * w, -0.015 * w))
+    return fn
+
+add_head_sk("mouthStretchLeft", make_mouth_stretch(+1))
+add_head_sk("mouthStretchRight", make_mouth_stretch(-1))
+
+def fn_cheek_puff(i, p):
+    if is_inner_v[i] or p.y > -0.75:
+        return Vector()
+    wl = ellip_weight(p, Vector((0.54, -1.28, 15.96)), 0.40, 0.36, 0.30)
+    wr = ellip_weight(p, Vector((-0.54, -1.28, 15.96)), 0.40, 0.36, 0.30)
+    return Vector((0.155 * wl - 0.155 * wr, -0.110 * (wl + wr), 0.018 * (wl + wr)))
+
+add_head_sk("cheekPuff", fn_cheek_puff)
+
+def make_cheek_squint(side):
+    def fn(i, p):
+        if is_inner_v[i] or p.y > -0.85:
+            return Vector()
+        w = ellip_weight(p, Vector((side * 0.45, -1.32, 16.02)), 0.35, 0.29, 0.25)
+        return Vector((side * 0.020 * w, -0.034 * w, 0.074 * w))
+    return fn
+
+add_head_sk("cheekSquintLeft", make_cheek_squint(+1))
+add_head_sk("cheekSquintRight", make_cheek_squint(-1))
+
+def make_nose_sneer(side):
+    def fn(i, p):
+        if is_inner_v[i] or p.y > -1.1:
+            return Vector()
+        w = ellip_weight(p, Vector((side * 0.17, -1.55, 16.01)), 0.18, 0.20, 0.16)
+        return Vector((side * 0.016 * w, -0.013 * w, 0.060 * w))
+    return fn
+
+add_head_sk("noseSneerLeft", make_nose_sneer(+1))
+add_head_sk("noseSneerRight", make_nose_sneer(-1))
+
+# --- 11D. EXPRESSIVE SYNCED UPPER & LOWER TEETH, GUMS & PLUSH TONGUE! ---
+# Upper teeth & gums respond naturally to smiles, puckers, funnels, jaw opens & snarls (never frozen static!)
+for upper_obj in [teeth_upper_obj, gum_upper_obj]:
+    upper_obj.shape_key_add(name="Basis", from_mix=False)
+    sk_sl = upper_obj.shape_key_add(name="mouthSmileLeft", from_mix=False)
+    sk_sr = upper_obj.shape_key_add(name="mouthSmileRight", from_mix=False)
+    sk_jw = upper_obj.shape_key_add(name="jawOpen", from_mix=False)
+    sk_pk = upper_obj.shape_key_add(name="mouthPucker", from_mix=False)
+    sk_fn = upper_obj.shape_key_add(name="mouthFunnel", from_mix=False)
+    sk_pf = upper_obj.shape_key_add(name="cheekPuff", from_mix=False)
+    sk_fl = upper_obj.shape_key_add(name="mouthFrownLeft", from_mix=False)
+    sk_fr = upper_obj.shape_key_add(name="mouthFrownRight", from_mix=False)
+    for sk in (sk_sl, sk_sr, sk_jw, sk_pk, sk_fn, sk_pf, sk_fl, sk_fr):
+        sk.value = 0.0
+
+    for i, v in enumerate(upper_obj.data.vertices):
+        p = v.co
+        # Asymmetric side weight so left/right smiles tilt & lift the arch organically!
+        wl = max(0.0, min(1.0, (p.x + 0.16) / 0.34))
+        wr = max(0.0, min(1.0, (-p.x + 0.16) / 0.34))
+        sk_sl.data[i].co = Vector((p.x * (1.0 + 0.045 * wl), p.y - 0.014 * wl, p.z + 0.022 * wl))
+        sk_sr.data[i].co = Vector((p.x * (1.0 + 0.045 * wr), p.y - 0.014 * wr, p.z + 0.022 * wr))
+        sk_jw.data[i].co = p + Vector((0.0, -0.008, 0.012))
+        # Tuck gracefully inward & narrower on pucker / funnel / puff so teeth never clip lips!
+        sk_pk.data[i].co = Vector((p.x * 0.84, p.y + 0.056, p.z + 0.006))
+        sk_fn.data[i].co = Vector((p.x * 0.90, p.y + 0.036, p.z + 0.010))
+        sk_pf.data[i].co = Vector((p.x * 0.88, p.y + 0.045, p.z))
+        sk_fl.data[i].co = p + Vector((0.0, 0.006 * wl, -0.010 * wl))
+        sk_fr.data[i].co = p + Vector((0.0, 0.006 * wr, -0.010 * wr))
+
+for lower_obj in [teeth_lower_obj, gum_lower_obj]:
+    lower_obj.shape_key_add(name="Basis", from_mix=False)
+    sk_j = lower_obj.shape_key_add(name="jawOpen", from_mix=False)
+    sk_l = lower_obj.shape_key_add(name="jawLeft", from_mix=False)
+    sk_r = lower_obj.shape_key_add(name="jawRight", from_mix=False)
+    sk_sl = lower_obj.shape_key_add(name="mouthSmileLeft", from_mix=False)
+    sk_sr = lower_obj.shape_key_add(name="mouthSmileRight", from_mix=False)
+    sk_pk = lower_obj.shape_key_add(name="mouthPucker", from_mix=False)
+    sk_fn = lower_obj.shape_key_add(name="mouthFunnel", from_mix=False)
+    sk_pf = lower_obj.shape_key_add(name="cheekPuff", from_mix=False)
+    for sk in (sk_j, sk_l, sk_r, sk_sl, sk_sr, sk_pk, sk_fn, sk_pf):
+        sk.value = 0.0
+    for i, v in enumerate(lower_obj.data.vertices):
+        p = v.co
+        rel = p - JAW_PIVOT
+        wl = max(0.0, min(1.0, (p.x + 0.16) / 0.34))
+        wr = max(0.0, min(1.0, (-p.x + 0.16) / 0.34))
+        sk_j.data[i].co = JAW_PIVOT + (jaw_rot @ rel)
+        sk_l.data[i].co = p + Vector((+0.09, 0.0, 0.0))
+        sk_r.data[i].co = p + Vector((-0.09, 0.0, 0.0))
+        sk_sl.data[i].co = Vector((p.x * (1.0 + 0.04 * wl), p.y - 0.010 * wl, p.z + 0.014 * wl))
+        sk_sr.data[i].co = Vector((p.x * (1.0 + 0.04 * wr), p.y - 0.010 * wr, p.z + 0.014 * wr))
+        sk_pk.data[i].co = Vector((p.x * 0.84, p.y + 0.056, p.z - 0.006))
+        sk_fn.data[i].co = Vector((p.x * 0.90, p.y + 0.036, p.z - 0.008))
+        sk_pf.data[i].co = Vector((p.x * 0.88, p.y + 0.045, p.z))
+
+tongue_obj.shape_key_add(name="Basis", from_mix=False)
+sk_tg_jaw = tongue_obj.shape_key_add(name="jawOpen", from_mix=False)
+sk_tg_out = tongue_obj.shape_key_add(name="tongueOut", from_mix=False)
+sk_tg_jaw.value = sk_tg_out.value = 0.0
+
+tg_ys = [v.co.y for v in tongue_obj.data.vertices]
+tg_y_back = max(tg_ys)
+tg_y_front = min(tg_ys)
+
+for i, v in enumerate(tongue_obj.data.vertices):
+    rel = v.co - JAW_PIVOT
+    tg_rot = Matrix.Rotation(math.radians(JAW_OPEN_DEG * 0.72), 3, 'X')
+    sk_tg_jaw.data[i].co = JAW_PIVOT + (tg_rot @ rel) + Vector((0.0, -0.015, -0.010))
+
+    t_tip = max(0.0, min(1.0, (tg_y_back - v.co.y) / max(1e-4, tg_y_back - tg_y_front)))
+    ext_y = -0.27 * (t_tip ** 0.78)
+    ext_z = 0.075 * math.sin(t_tip * math.pi * 0.85) + 0.038 * t_tip - 0.050 * (t_tip ** 2.4)
+    ext_x = v.co.x * (0.04 * t_tip)
+    sk_tg_out.data[i].co = v.co + Vector((ext_x, ext_y, ext_z))
+
+# =========================================================
+# 12. SCULPT TAILORED, STUDIO-CRAFTED 3D ACCESSORIES DIRECTLY ON EXACT HEAD SURFACE!
+# =========================================================
+# Probe exact surface points on head_bvh so every single accessory fits to the exact millimeter!
+def ray_surface(origin, direction, fallback):
+    hit, _, _, _ = head_bvh.ray_cast(Vector(origin), Vector(direction).normalized(), 5.0)
+    return hit if hit is not None else Vector(fallback)
+
+nose_bridge = ray_surface((0.0, -3.0, EYE_L.z - 0.03), (0.0, 1.0, 0.0), (0.0, -1.56, EYE_L.z - 0.03))
+temple_l = ray_surface((2.5, -0.85, EYE_L.z + 0.02), (-1.0, 0.0, 0.0), (0.85, -0.85, EYE_L.z + 0.02))
+ear_top_l = ray_surface((2.5, -0.22, EYE_L.z - 0.08), (-1.0, 0.0, 0.0), (0.95, -0.22, EYE_L.z - 0.08))
+crown_seat = ray_surface((0.0, -0.35, 19.5), (0.0, 0.0, -1.0), (0.0, -0.35, 17.35))
+forehead_front = ray_surface((0.0, -3.0, EYE_L.z + 0.62), (0.0, 1.0, 0.0), (0.0, -1.35, EYE_L.z + 0.62))
+
+# Find exact outer lower ear lobe / helix point for fitted piercings (zero floating!)
+ear_l_verts = [v.co for v in head_obj.data.vertices if v.co.x > 1.05 and 15.65 < v.co.z < 16.20]
+ear_l_lobe = min(ear_l_verts, key=lambda p: p.z + abs(p.x - 1.18) * 0.4) if ear_l_verts else Vector((1.16, -0.10, 15.88))
+
+print(f"Tailored Accessory Landmarks: nose_bridge={nose_bridge}, temple_l={temple_l}, crown_seat={crown_seat}, ear_l_lobe={ear_l_lobe}")
+
+# Helper to build ZERO-TWIST smooth curved tube using parallel transport framing!
+def create_tube(name, points, radius_fn, segs=16, mat=None, closed=False, fixed_up=None):
+    bm_t = bmesh.new()
+    rings = []
+    n_pts = len(points)
+    prev_b1 = None
+    for idx, pt in enumerate(points):
+        if closed:
+            prev_p = points[(idx - 1) % n_pts]
+            next_p = points[(idx + 1) % n_pts]
+        else:
+            prev_p = points[max(0, idx - 1)]
+            next_p = points[min(n_pts - 1, idx + 1)]
+        tang = (next_p - prev_p).normalized()
+
+        if fixed_up is not None:
+            b1 = tang.cross(fixed_up).normalized()
+            b2 = tang.cross(b1).normalized()
+        elif prev_b1 is None:
+            up = Vector((0, -1, 0)) if abs(tang.y) < 0.85 else Vector((0, 0, 1))
+            b1 = tang.cross(up).normalized()
+            b2 = tang.cross(b1).normalized()
+            prev_b1 = b1.copy()
+        else:
+            # Parallel transport: project previous normal perpendicular to new tangent -> ZERO TWIST!
+            proj = prev_b1 - tang * prev_b1.dot(tang)
+            if proj.length < 1e-4:
+                up = Vector((0, -1, 0)) if abs(tang.y) < 0.85 else Vector((0, 0, 1))
+                b1 = tang.cross(up).normalized()
+            else:
+                b1 = proj.normalized()
+            b2 = tang.cross(b1).normalized()
+            prev_b1 = b1.copy()
+
+        t_param = idx / max(1, n_pts - 1)
+        r = radius_fn(t_param) if callable(radius_fn) else radius_fn
+        ring = []
+        for s in range(segs):
+            a = (s / segs) * math.pi * 2
+            v = bm_t.verts.new(pt + (b1 * math.cos(a) + b2 * math.sin(a)) * r)
+            ring.append(v)
+        rings.append(ring)
+
+    ring_count = n_pts if closed else n_pts - 1
+    for i in range(ring_count):
+        r0 = rings[i]
+        r1 = rings[(i + 1) % n_pts]
+        for s in range(segs):
+            s1 = (s + 1) % segs
+            bm_t.faces.new((r0[s], r0[s1], r1[s1], r1[s]))
+    if not closed:
+        bm_t.faces.new(list(reversed(rings[0])))
+        bm_t.faces.new(rings[-1])
+
+    bmesh.ops.recalc_face_normals(bm_t, faces=bm_t.faces)
+    mesh = bpy.data.meshes.new(name)
+    bm_t.to_mesh(mesh)
+    bm_t.free()
+    for p in mesh.polygons:
+        p.use_smooth = True
+    obj = bpy.data.objects.new(name, mesh)
+    bpy.context.scene.collection.objects.link(obj)
+    if mat:
+        obj.data.materials.append(mat)
+    return obj
+
+def make_acc_mat(name, color, rough=0.2, metal=0.0, coat=0.5, alpha=1.0):
+    m = bpy.data.materials.get(name) or bpy.data.materials.new(name)
+    m.use_nodes = True
+    b = m.node_tree.nodes.get("Principled BSDF")
+    if b:
+        b.inputs["Base Color"].default_value = (*color, 1.0)
+        b.inputs["Roughness"].default_value = rough
+        b.inputs["Metallic"].default_value = metal
+        if "Coat Weight" in b.inputs:
+            b.inputs["Coat Weight"].default_value = coat
+        if alpha < 1.0 and "Alpha" in b.inputs:
+            b.inputs["Alpha"].default_value = alpha
+    return m
+
+mat_acc_frame = make_acc_mat("AccPrimaryMat", (0.12, 0.13, 0.16), rough=0.18, metal=0.65, coat=0.7)
+mat_acc_lens_clear = make_acc_mat("AccLensClear", (0.85, 0.94, 1.0), rough=0.04, metal=0.05, coat=1.0, alpha=0.22)
+mat_acc_lens_dark = make_acc_mat("AccLensDark", (0.04, 0.05, 0.08), rough=0.03, metal=0.85, coat=1.0)
+mat_acc_metal = make_acc_mat("AccMetalAccent", (0.88, 0.90, 0.94), rough=0.14, metal=0.95, coat=0.6)
+mat_acc_head = make_acc_mat("AccHeadPrimary", (0.94, 0.72, 0.18), rough=0.22, metal=0.45, coat=0.6)
+mat_acc_cushion = make_acc_mat("AccCushion", (0.14, 0.15, 0.19), rough=0.82, metal=0.0, coat=0.0)
+mat_acc_gold = make_acc_mat("AccGold", (0.96, 0.76, 0.24), rough=0.12, metal=0.96, coat=0.8)
+mat_acc_pearl = make_acc_mat("AccPearl", (0.99, 0.99, 1.0), rough=0.08, metal=0.1, coat=1.0)
+mat_acc_knit = make_acc_mat("AccHeadPrimary", (0.94, 0.72, 0.18), rough=0.22, metal=0.45, coat=0.6)
+mat_acc_patch = make_acc_mat("AccPatchBase", (0.98, 0.84, 0.74), rough=0.72, metal=0.0, coat=0.05)
+mat_acc_patch_pad = make_acc_mat("AccPatchPad", (0.99, 0.95, 0.91), rough=0.78, metal=0.0, coat=0.0)
+mat_acc_marble = make_acc_mat("AccMarbleInlay", (0.86, 0.88, 0.92), rough=0.14, metal=0.08, coat=0.95)
+mat_acc_bucket = make_acc_mat("AccBucketMat", (0.22, 0.30, 0.44), rough=0.86, metal=0.0, coat=0.0)
+mat_acc_lens_star = make_acc_mat("AccLensStar", (0.95, 0.25, 0.55), rough=0.04, metal=0.35, coat=1.0, alpha=0.72)
+mat_acc_gem = make_acc_mat("AccCrystalGem", (0.94, 0.97, 1.0), rough=0.02, metal=0.12, coat=1.0)
+
+def assign_box_uvs(mesh, uv_scale=2.2):
+    if mesh.uv_layers:
+        return
+    uv_layer = mesh.uv_layers.new(name="UVMap")
+    for poly in mesh.polygons:
+        n = poly.normal
+        ax, ay, az = abs(n.x), abs(n.y), abs(n.z)
+        for li in poly.loop_indices:
+            co = mesh.vertices[mesh.loops[li].vertex_index].co
+            if az >= ax and az >= ay:
+                uv_layer.data[li].uv = (co.x * uv_scale, co.y * uv_scale)
+            elif ax >= ay:
+                uv_layer.data[li].uv = (co.y * uv_scale, co.z * uv_scale)
+            else:
+                uv_layer.data[li].uv = (co.x * uv_scale, co.z * uv_scale)
+
+acc_groups = {}
+
+def join_to_group(group_name, objs):
+    grp = bpy.data.objects.new(group_name, None)
+    bpy.context.scene.collection.objects.link(grp)
+    for o in objs:
+        o.parent = grp
+    acc_groups[group_name] = [grp] + objs
+    return grp
+
+# --- ACCESSORY 1: SCULPTED APPLE STUDIO ROUND GLASSES ---
+g_round_parts = []
+gl_y = nose_bridge.y - 0.11  # sits cleanly in front of big eyes with zero lash/cheek collision!
+gl_z = EYE_L.z - 0.005
+gl_x = EYE_L.x + 0.045
+gl_r = 0.265
+
+for side in (-1.0, 1.0):
+    # Slightly curved rim wrapping naturally around face
+    rim_pts = []
+    for k in range(36):
+        a = (k / 36.0) * math.pi * 2
+        px = side * gl_x + math.cos(a) * gl_r
+        pz = gl_z + math.sin(a) * gl_r
+        wrap_y = 0.065 * ((abs(px) - 0.15) ** 2)
+        rim_pts.append(Vector((px, gl_y + wrap_y, pz)))
+    g_round_parts.append(create_tube(f"RoundRim_{side}", rim_pts, 0.022, segs=16, mat=mat_acc_frame, closed=True, fixed_up=Vector((0, -1, 0))))
+
+    # Curved subtle clear glass lens
+    bpy.ops.mesh.primitive_circle_add(vertices=32, radius=gl_r - 0.01, fill_type='TRIFAN', location=(0, 0, 0))
+    lens = bpy.context.active_object
+    lens.name = f"RoundLens_{side}"
+    for v in lens.data.vertices:
+        lx = side * gl_x + v.co.x
+        lz = gl_z + v.co.y
+        wrap_y = 0.065 * ((abs(lx) - 0.15) ** 2) - 0.012 * (1.0 - (v.co.length / gl_r) ** 2)
+        v.co = Vector((lx, gl_y + wrap_y, lz))
+    lens.data.update()
+    for p in lens.data.polygons:
+        p.use_smooth = True
+    lens.data.materials.append(mat_acc_lens_clear)
+    g_round_parts.append(lens)
+
+    # Contoured temple arm sweeping from outer rim smoothly over the top of the pointed ear!
+    outer_x = side * (gl_x + gl_r)
+    outer_y = gl_y + 0.065 * ((abs(outer_x) - 0.15) ** 2)
+    temple_pts = [
+        Vector((outer_x, outer_y, gl_z + 0.03)),
+        Vector((side * (temple_l.x + 0.06), (outer_y + temple_l.y) * 0.5, gl_z + 0.04)),
+        Vector((side * (temple_l.x + 0.05), temple_l.y + 0.18, gl_z + 0.03)),
+        Vector((side * (ear_top_l.x + 0.02), ear_top_l.y + 0.08, ear_top_l.z + 0.08)),
+        Vector((side * (ear_top_l.x - 0.02), ear_top_l.y + 0.30, ear_top_l.z - 0.06)),
+    ]
+    g_round_parts.append(create_tube(f"RoundArm_{side}", temple_pts, lambda t: 0.020 - 0.004 * t, segs=12, mat=mat_acc_frame))
+
+# Curved saddle nose bridge resting cleanly on nose_bridge!
+bridge_pts = []
+for k in range(13):
+    t = -1.0 + 2.0 * (k / 12.0)
+    bx = t * (gl_x - gl_r + 0.015)
+    bz = gl_z + 0.035 + 0.042 * (1.0 - t * t)
+    by = nose_bridge.y - 0.045 - 0.05 * (t * t)
+    bridge_pts.append(Vector((bx, by, bz)))
+g_round_parts.append(create_tube("RoundBridge", bridge_pts, 0.018, segs=12, mat=mat_acc_frame))
+join_to_group("Acc_GlassesRound", g_round_parts)
+
+# --- ACCESSORY 2: SCULPTED CURVED WAYFARER ACETATE SUNGLASSES ---
+shades_parts = []
+sh_x = EYE_L.x + 0.065
+sh_w = 0.285
+sh_h = 0.220
+sh_z = EYE_L.z + 0.005
+
+def wayfarer_point(side, u):
+    # Smooth superellipse-trapezoid curve (authentic sculpted Wayfarer silhouette!)
+    ang = u * math.pi * 2
+    ca, sa = math.cos(ang), math.sin(ang)
+    sx = math.copysign(abs(ca) ** 0.58, ca) * sh_w
+    sz = math.copysign(abs(sa) ** 0.65, sa) * sh_h
+    # Subtle iconic Wayfarer flare wider at upper outer corner, gently tapered at lower inner corner
+    taper = 1.0 + 0.14 * (sz / sh_h) + side * 0.06 * (sx / sh_w)
+    px = side * sh_x + sx * taper
+    pz = sh_z + sz * (1.0 - 0.06 * abs(sx / sh_w))
+    wrap_y = gl_y - 0.015 + 0.085 * ((abs(px) - 0.14) ** 2)
+    return Vector((px, wrap_y, pz))
+
+for side in (-1.0, 1.0):
+    pts_w = [wayfarer_point(side, k / 44.0) for k in range(44)]
+    shades_parts.append(create_tube(f"ShadesRim_{side}", pts_w, 0.038, segs=18, mat=mat_acc_frame, closed=True, fixed_up=Vector((0, -1, 0))))
+
+    # Curved dark glossy lens filling the sculpted Wayfarer frame
+    bpy.ops.mesh.primitive_circle_add(vertices=40, radius=1.0, fill_type='TRIFAN', location=(0, 0, 0))
+    lens = bpy.context.active_object
+    lens.name = f"ShadesLens_{side}"
+    center_w = sum(pts_w, Vector()) / len(pts_w)
+    center_w.y -= 0.020
+    for idx_v, v in enumerate(lens.data.vertices):
+        if v.co.length < 0.01:
+            v.co = center_w
+        else:
+            ang = math.atan2(v.co.y, v.co.x)
+            u = (ang / (math.pi * 2)) % 1.0
+            p = wayfarer_point(side, u)
+            v.co = p.lerp(center_w, 0.08)
+    lens.data.update()
+    for p in lens.data.polygons:
+        p.use_smooth = True
+    lens.data.materials.append(mat_acc_lens_dark)
+    shades_parts.append(lens)
+
+    # Thick sculpted tapered Wayfarer temple arms hugging the temples cleanly!
+    p_hinge = wayfarer_point(side, 0.06 if side > 0 else 0.44)
+    arm_pts = [
+        p_hinge + Vector((side * 0.01, 0.01, 0.04)),
+        Vector((side * (temple_l.x + 0.075), (p_hinge.y + temple_l.y) * 0.5, sh_z + 0.08)),
+        Vector((side * (temple_l.x + 0.06), temple_l.y + 0.16, sh_z + 0.06)),
+        Vector((side * (ear_top_l.x + 0.025), ear_top_l.y + 0.08, ear_top_l.z + 0.08)),
+        Vector((side * (ear_top_l.x - 0.02), ear_top_l.y + 0.32, ear_top_l.z - 0.08)),
+    ]
+    shades_parts.append(create_tube(f"ShadesArm_{side}", arm_pts, lambda t: 0.036 - 0.014 * t, segs=12, mat=mat_acc_frame))
+
+    # Metallic Wayfarer hinge pin accent
+    bpy.ops.mesh.primitive_uv_sphere_add(segments=12, ring_count=8, radius=0.022, location=p_hinge + Vector((0, -0.035, 0.045)))
+    pin = bpy.context.active_object
+    pin.name = f"ShadesPin_{side}"
+    pin.data.materials.append(mat_acc_metal)
+    shades_parts.append(pin)
+
+# Sculpted arched Wayfarer keyhole bridge
+sh_bridge = []
+for k in range(13):
+    t = -1.0 + 2.0 * (k / 12.0)
+    bx = t * 0.12
+    bz = sh_z + 0.105 + 0.025 * (1.0 - t * t)
+    by = nose_bridge.y - 0.065 - 0.035 * (t * t)
+    sh_bridge.append(Vector((bx, by, bz)))
+shades_parts.append(create_tube("ShadesBridge", sh_bridge, 0.034, segs=12, mat=mat_acc_frame))
+join_to_group("Acc_Shades", shades_parts)
+
+# --- ACCESSORY 3: SCULPTED WRAP-AROUND CYBER VISOR ---
+visor_parts = []
+bm_v = bmesh.new()
+n_u, n_v = 40, 12
+v_grid = []
+v_rx = temple_l.x + 0.11
+v_ry = abs(gl_y - temple_l.y) + 0.14
+v_cy = temple_l.y + 0.08
+for iv in range(n_v):
+    tv = -1.0 + 2.0 * (iv / (n_v - 1))  # -1 bottom .. +1 top
+    row = []
+    for iu in range(n_u):
+        tu = -1.0 + 2.0 * (iu / (n_u - 1))  # -1 right .. +1 left
+        ang = tu * math.radians(74.0)
+        x = math.sin(ang) * v_rx
+        y = v_cy - math.cos(ang) * v_ry - 0.025 * (1.0 - tv * tv)
+        # Sleek aerodynamic taper slightly narrower at temples, subtle nose cutout at bottom center!
+        half_h = 0.215 * (1.0 - 0.18 * (tu * tu))
+        nose_cut = 0.055 * math.exp(-(tu * tu) / 0.06) * max(0.0, -tv)
+        z = EYE_L.z + 0.015 + tv * half_h + nose_cut
+        row.append(bm_v.verts.new(Vector((x, y, z))))
+    v_grid.append(row)
+
+for iv in range(n_v - 1):
+    for iu in range(n_u - 1):
+        bm_v.faces.new((v_grid[iv][iu], v_grid[iv][iu+1], v_grid[iv+1][iu+1], v_grid[iv+1][iu]))
+brow_pts = [v_grid[-1][iu].co.copy() + Vector((0, -0.012, 0.015)) for iu in range(n_u)]
+visor_end_l = v_grid[n_v // 2][-1].co.copy()
+visor_end_r = v_grid[n_v // 2][0].co.copy()
+
+bmesh.ops.solidify(bm_v, geom=list(bm_v.faces), thickness=0.035)
+bmesh.ops.recalc_face_normals(bm_v, faces=bm_v.faces)
+vm = bpy.data.meshes.new("VisorShield")
+bm_v.to_mesh(vm)
+bm_v.free()
+for p in vm.polygons:
+    p.use_smooth = True
+v_obj = bpy.data.objects.new("VisorShield", vm)
+bpy.context.scene.collection.objects.link(v_obj)
+v_obj.data.materials.append(mat_acc_frame)
+visor_parts.append(v_obj)
+
+# Sleek machined metallic top brow rail & side temple mounts
+visor_parts.append(create_tube("VisorRail", brow_pts, 0.024, segs=12, mat=mat_acc_metal))
+for side, end_p in [(-1.0, visor_end_r), (1.0, visor_end_l)]:
+    bpy.ops.mesh.primitive_cylinder_add(vertices=20, radius=0.075, depth=0.06, location=end_p + Vector((side * 0.02, 0.02, 0)))
+    pod = bpy.context.active_object
+    pod.rotation_euler = (0, math.pi / 2, 0)
+    pod.data.materials.append(mat_acc_metal)
+    for p in pod.data.polygons:
+        p.use_smooth = True
+    visor_parts.append(pod)
+join_to_group("Acc_Visor", visor_parts)
+
+# --- ACCESSORY 4: SCULPTED AIRPODS MAX-STYLE OVER-EAR HEADPHONES ---
+hp_parts = []
+# Arch smoothly OVER the twin top crests (measured top crest z ~ 17.55, width ~ 1.15)
+crest_max_z = max(v.co.z for v in head_obj.data.vertices)
+cup_x = temple_l.x + 0.14
+cup_y = ear_top_l.y + 0.04
+cup_z = EYE_L.z - 0.12
+
+# Smooth contoured Apple canopy headband arching cleanly AROUND & OVER the twin crests
+# Terminates cleanly right above each earcup so the telescoping metal arms drop straight into the cups!
+band_pts = []
+for k in range(41):
+    t = -1.0 + 2.0 * (k / 40.0)
+    ang = t * math.pi * 0.5
+    sa = math.sin(ang)
+    ca = math.cos(ang)
+    # Flare gently outward at the upper shoulders (|ang| ~ 45 deg) to clear twin crests cleanly,
+    # while converging smoothly straight over the earcups at the ends!
+    shoulder_clear = 0.24 * math.sin(abs(ang) * 2.0) * (1.0 if sa >= 0 else -1.0)
+    bx = sa * (cup_x + 0.16) + shoulder_clear
+    bz = cup_z + 0.44 + (ca ** 0.78) * (crest_max_z + 0.18 - (cup_z + 0.44))
+    by = cup_y - 0.28 * (ca ** 1.15)  # sweeps slightly forward toward brow valley to clear rear crests
+    band_pts.append(Vector((bx, by, bz)))
+hp_parts.append(create_tube("HPBand", band_pts, lambda t: 0.088 - 0.022 * (abs(t - 0.5) * 2.0) ** 1.4, segs=18, mat=mat_acc_head))
+
+for side in (-1.0, 1.0):
+    # Sleek rounded-pill anodized aluminum ear cup (AirPods Max silhouette!)
+    bpy.ops.mesh.primitive_uv_sphere_add(segments=32, ring_count=20, radius=1.0, location=(0, 0, 0))
+    cup = bpy.context.active_object
+    cup.name = f"HPCup_{side}"
+    for v in cup.data.vertices:
+        # Oval vertical pill cup flattened along X
+        vx = v.co.x * 0.12
+        vy = v.co.y * 0.28
+        vz = v.co.z * 0.34
+        # Slight inward flatten on ear-facing side
+        if side * v.co.x < 0:
+            vx *= 0.55
+        v.co = Vector((side * (cup_x + 0.14) + vx, cup_y + vy, cup_z + vz))
+    cup.data.update()
+    for p in cup.data.polygons:
+        p.use_smooth = True
+    cup.data.materials.append(mat_acc_head)
+    hp_parts.append(cup)
+
+    # Plush oval memory-foam ear cushion sitting cleanly between cup and head!
+    cush_pts = []
+    for k in range(32):
+        a = (k / 32.0) * math.pi * 2
+        cush_pts.append(Vector((
+            side * (cup_x + 0.06),
+            cup_y + math.cos(a) * 0.22,
+            cup_z + math.sin(a) * 0.28
+        )))
+    hp_parts.append(create_tube(f"HPCushion_{side}", cush_pts, 0.085, segs=16, mat=mat_acc_cushion, closed=True))
+
+    # Machined stainless steel telescoping arm dropping smoothly from headband end straight into top of ear cup
+    end_pt = band_pts[-1 if side > 0 else 0]
+    bpy.ops.mesh.primitive_uv_sphere_add(segments=16, ring_count=12, radius=0.072, location=end_pt)
+    cap = bpy.context.active_object
+    cap.data.materials.append(mat_acc_metal)
+    for p in cap.data.polygons:
+        p.use_smooth = True
+    hp_parts.append(cap)
+
+    arm_p = [
+        end_pt + Vector((0, 0, 0.04)),
+        end_pt.lerp(Vector((side * (cup_x + 0.15), cup_y, cup_z + 0.30)), 0.55),
+        Vector((side * (cup_x + 0.15), cup_y, cup_z + 0.26)),
+        Vector((side * (cup_x + 0.15), cup_y, cup_z + 0.10)),
+    ]
+    hp_parts.append(create_tube(f"HPStem_{side}", arm_p, 0.044, segs=14, mat=mat_acc_metal))
+
+join_to_group("Acc_Headphones", hp_parts)
+
+# --- ACCESSORY 5: SCULPTED ROYAL MINI CROWN (SEATED FLUSH BETWEEN TWIN CRESTS!) ---
+crown_parts = []
+cr_y = crown_seat.y - 0.06
+cr_z = crown_seat.z - 0.02  # nestled firmly onto top skull valley (ZERO floating gap!)
+cr_r_bot = 0.34
+cr_r_top = 0.42
+
+bm_c = bmesh.new()
+n_seg = 40
+n_rings = 7
+c_rings = []
+for ir in range(n_rings):
+    tv = ir / (n_rings - 1)
+    ring = []
+    for iseg in range(n_seg):
+        a = (iseg / n_seg) * math.pi * 2
+        # 5 sculptural smooth royal crown arches (waves smoothly around top edge!)
+        wave = (0.5 + 0.5 * math.cos(a * 5.0)) ** 1.4
+        r = cr_r_bot + (cr_r_top - cr_r_bot) * tv
+        h = 0.24 + 0.22 * wave
+        z = cr_z + tv * h
+        ring.append(bm_c.verts.new(Vector((math.sin(a) * r, cr_y + math.cos(a) * r * 0.92, z))))
+    c_rings.append(ring)
+
+for ir in range(n_rings - 1):
+    for iseg in range(n_seg):
+        s1 = (iseg + 1) % n_seg
+        bm_c.faces.new((c_rings[ir][iseg], c_rings[ir][s1], c_rings[ir+1][s1], c_rings[ir+1][iseg]))
+
+bmesh.ops.solidify(bm_c, geom=list(bm_c.faces), thickness=0.055)
+bmesh.ops.recalc_face_normals(bm_c, faces=bm_c.faces)
+cm = bpy.data.meshes.new("SculptedCrown")
+bm_c.to_mesh(cm)
+bm_c.free()
+for p in cm.polygons:
+    p.use_smooth = True
+c_obj = bpy.data.objects.new("SculptedCrown", cm)
+bpy.context.scene.collection.objects.link(c_obj)
+c_obj.data.materials.append(mat_acc_head)
+crown_parts.append(c_obj)
+
+# 5 glossy pearl finials on the exact 5 crown peaks!
+for i in range(5):
+    a = (i / 5.0) * math.pi * 2
+    px = math.sin(a) * (cr_r_top - 0.025)
+    py = cr_y + math.cos(a) * (cr_r_top - 0.025) * 0.92
+    pz = cr_z + 0.47
+    bpy.ops.mesh.primitive_uv_sphere_add(segments=16, ring_count=12, radius=0.052, location=(px, py, pz))
+    pearl = bpy.context.active_object
+    pearl.name = f"CrownPearl_{i}"
+    for p in pearl.data.polygons:
+        p.use_smooth = True
+    pearl.data.materials.append(mat_acc_pearl)
+    crown_parts.append(pearl)
+
+join_to_group("Acc_Crown", crown_parts)
+
+# --- ACCESSORY 6: SCULPTED FLOATING HALO (CLEAN BEVELED RING ABOVE CRESTS) ---
+halo_pts = []
+for k in range(48):
+    a = (k / 48.0) * math.pi * 2
+    halo_pts.append(Vector((
+        math.cos(a) * 0.68,
+        cr_y + math.sin(a) * 0.62,
+        crest_max_z + 0.24 + math.sin(a) * 0.08
+    )))
+halo_obj = create_tube("SculptedHalo", halo_pts, 0.068, segs=20, mat=mat_acc_head, closed=True)
+join_to_group("Acc_Halo", [halo_obj])
+
+# --- ACCESSORY 7: SURFACE-FITTED EAR STUDS & PIVOTED PENDULUM HOOPS ---
+stud_parts = []
+hoop_parts = []
+hoop_pivots = {}  # Keep exact earlobe piercing pivots for real-time pendulum physics in Three.js!
+for side in (-1.0, 1.0):
+    lobe = Vector((side * ear_l_lobe.x, ear_l_lobe.y, ear_l_lobe.z))
+    bpy.ops.mesh.primitive_uv_sphere_add(segments=18, ring_count=12, radius=0.062, location=lobe + Vector((side * 0.015, -0.025, 0.0)))
+    st_o = bpy.context.active_object
+    st_o.name = f"EarStud_{side}"
+    for p in st_o.data.polygons:
+        p.use_smooth = True
+    st_o.data.materials.append(mat_acc_gold)
+    stud_parts.append(st_o)
+
+    # Thick sculpted gold hoop hanging around exact earlobe piercing anchor!
+    hp_pts = []
+    for k in range(32):
+        a = (k / 32.0) * math.pi * 2
+        hp_pts.append(Vector((
+            lobe.x + side * 0.015,
+            lobe.y + math.cos(a) * 0.125,
+            lobe.z - 0.098 + math.sin(a) * 0.125
+        )))
+    hoop_o = create_tube(f"EarHoop_{side}", hp_pts, 0.026, segs=14, mat=mat_acc_gold, closed=True)
+    hoop_pivots[hoop_o.name] = lobe + Vector((side * 0.015, 0.0, 0.015))
+    hoop_parts.append(hoop_o)
+
+join_to_group("Acc_EarStuds", stud_parts)
+join_to_group("Acc_EarHoops", hoop_parts)
+
+# --- ACCESSORY 8: FULL-COVERAGE ZERO-CLIP CHUNKY RIBBED KNIT BEANIE (3x3 MAX-ENVELOPE GUARANTEE!) ---
+beanie_parts = []
+crest_l_verts = [v.co for v in head_obj.data.vertices if v.co.x > 0.42 and v.co.z > EYE_L.z + 0.72]
+crest_l_peak = max(crest_l_verts, key=lambda p: p.z + p.y * 0.35) if crest_l_verts else Vector((0.82, 0.35, 17.55))
+
+# Precompute a dense exact angular max-radius envelope of ALL head vertices around dome_center!
+# Taking a dilated 3x3 max across every actual vertex guarantees 100.000% ZERO skin/crest clipping!
+dome_center = Vector((0.0, -0.05, EYE_L.z + 0.14))
+ENV_U = 72
+ENV_V = 48
+head_env = [[0.0] * ENV_U for _ in range(ENV_V)]
+for v in head_obj.data.vertices:
+    rel = v.co - dome_center
+    r = rel.length
+    if r < 1e-4:
+        continue
+    # ang = 0 at front (-Y), pi at back (+Y)
+    ang = math.atan2(rel.x, -rel.y) % (math.pi * 2.0)
+    elev = math.asin(max(-1.0, min(1.0, rel.z / r)))  # -pi/2 .. +pi/2
+    iu = int((ang / (math.pi * 2.0)) * ENV_U) % ENV_U
+    iv = max(0, min(ENV_V - 1, int(((elev + math.pi * 0.5) / math.pi) * ENV_V)))
+    if r > head_env[iv][iu]:
+        head_env[iv][iu] = r
+
+# Dilate max-radius map across a 5x5 neighborhood so sharp crest tips never slip between samples!
+head_env_dil = [[0.0] * ENV_U for _ in range(ENV_V)]
+for iv in range(ENV_V):
+    for iu in range(ENV_U):
+        mx = 0.0
+        for dv in range(-2, 3):
+            nv = max(0, min(ENV_V - 1, iv + dv))
+            for du in range(-2, 3):
+                nu = (iu + du) % ENV_U
+                if head_env[nv][nu] > mx:
+                    mx = head_env[nv][nu]
+        head_env_dil[iv][iu] = mx
+
+def sample_head_envelope(ang, elev):
+    fu = ((ang % (math.pi * 2.0)) / (math.pi * 2.0)) * ENV_U
+    fv = ((elev + math.pi * 0.5) / math.pi) * (ENV_V - 1)
+    iu0 = int(fu) % ENV_U
+    iu1 = (iu0 + 1) % ENV_U
+    iv0 = max(0, min(ENV_V - 1, int(fv)))
+    iv1 = max(0, min(ENV_V - 1, iv0 + 1))
+    tu = fu - int(fu)
+    tv = fv - int(fv)
+    a = head_env_dil[iv0][iu0] * (1.0 - tu) + head_env_dil[iv0][iu1] * tu
+    b = head_env_dil[iv1][iu0] * (1.0 - tu) + head_env_dil[iv1][iu1] * tu
+    return max(a * (1.0 - tv) + b * tv, max(head_env_dil[iv0][iu0], head_env_dil[iv0][iu1], head_env_dil[iv1][iu0], head_env_dil[iv1][iu1]) * 0.96)
+
+bm_b = bmesh.new()
+uv_b = bm_b.loops.layers.uv.new("UVMap")
+n_bu = 80
+n_bv = 30
+b_grid = []
+b_min_r = []
+
+for iv in range(n_bv):
+    tv = iv / (n_bv - 1)  # 0 = lower thick folded ribbed cuff, 1 = cozy crown top
+    row = []
+    min_row = []
+    for iu in range(n_bu):
+        u_frac = iu / n_bu
+        ang = u_frac * math.pi * 2.0
+        sx = math.sin(ang)
+        sy = -math.cos(ang)
+
+        # Full coverage brim: sits cutely above brows in front, sweeps smoothly low down rear skull!
+        brim_elev = 0.24 - 0.50 * (0.5 * (1.0 + sy)) - 0.05 * (sx * sx)
+        elev = brim_elev + tv * (math.pi * 0.492 - brim_elev)
+        ce = math.cos(elev)
+        se = math.sin(elev)
+        ray_dir = Vector((sx * ce, sy * ce, se)).normalized()
+
+        env_r = sample_head_envelope(ang, elev)
+
+        # Thick sculpted folded ribbed cuff at lower rim (tv < 0.28) + chunky vertical wool ribs!
+        cuff_w = smoothstep(0.30, 0.06, tv)
+        cuff_step = 0.062 * smoothstep(0.30, 0.22, tv)
+        rib = 0.018 * math.cos(ang * 44.0) * (0.35 + 0.65 * cuff_w)
+
+        base_dome = 1.28 + 0.06 * (1.0 - tv) + 0.16 * max(0.0, sy) * (1.0 - tv * 0.3)
+        # Guaranteed >= +0.105 fabric margin outside dilated max-envelope -> ZERO clipping anywhere!
+        safe_r = env_r + 0.105 + cuff_step + rib
+        r_final = max(base_dome, safe_r)
+
+        pt = dome_center + ray_dir * r_final
+        row.append(bm_b.verts.new(pt))
+        min_row.append(env_r + 0.095 + cuff_step * 0.8 + rib * 0.5)
+    b_grid.append(row)
+    b_min_r.append(min_row)
+
+for iv in range(n_bv - 1):
+    for iu in range(n_bu):
+        iu1 = (iu + 1) % n_bu
+        f = bm_b.faces.new((b_grid[iv][iu], b_grid[iv][iu1], b_grid[iv+1][iu1], b_grid[iv+1][iu]))
+        u0 = (iu / n_bu) * 5.0
+        u1 = ((iu + 1) / n_bu) * 5.0
+        v0 = (iv / (n_bv - 1)) * 2.5
+        v1 = ((iv + 1) / (n_bv - 1)) * 2.5
+        for loop, uv_val in zip(f.loops, [(u0, v0), (u1, v0), (u1, v1), (u0, v1)]):
+            loop[uv_b].uv = uv_val
+
+top_z = max(v.co.z for v in b_grid[-1]) + 0.035
+top_center = bm_b.verts.new(Vector((dome_center.x, dome_center.y + 0.02, top_z)))
+for iu in range(n_bu):
+    iu1 = (iu + 1) % n_bu
+    f = bm_b.faces.new((b_grid[-1][iu], b_grid[-1][iu1], top_center))
+    u0 = (iu / n_bu) * 5.0
+    u1 = ((iu + 1) / n_bu) * 5.0
+    for loop, uv_val in zip(f.loops, [(u0, 2.5), (u1, 2.5), ((u0 + u1) * 0.5, 2.8)]):
+        loop[uv_b].uv = uv_val
+
+# Soft plush wool smoothing followed by STRICT non-clipping envelope clamp!
+for _ in range(3):
+    bmesh.ops.smooth_vert(bm_b, verts=list(bm_b.verts), factor=0.35, use_axis_x=True, use_axis_y=True, use_axis_z=True)
+for iv in range(n_bv):
+    for iu in range(n_bu):
+        v = b_grid[iv][iu]
+        rel = v.co - dome_center
+        if rel.length < b_min_r[iv][iu]:
+            v.co = dome_center + rel.normalized() * b_min_r[iv][iu]
+
+bmesh.ops.solidify(bm_b, geom=list(bm_b.faces), thickness=0.045)
+bmesh.ops.recalc_face_normals(bm_b, faces=bm_b.faces)
+bm_mesh = bpy.data.meshes.new("CrestBeanie")
+bm_b.to_mesh(bm_mesh)
+bm_b.free()
+for p in bm_mesh.polygons:
+    p.use_smooth = True
+beanie_obj = bpy.data.objects.new("CrestBeanie", bm_mesh)
+bpy.context.scene.collection.objects.link(beanie_obj)
+beanie_obj.data.materials.append(mat_acc_head)
+beanie_parts.append(beanie_obj)
+
+# Fluffy ribbed wool pom-pom nestled right on the crown apex!
+bpy.ops.mesh.primitive_uv_sphere_add(segments=24, ring_count=16, radius=0.24, location=(dome_center.x, dome_center.y + 0.04, top_z + 0.14))
+pom = bpy.context.active_object
+pom.name = "BeaniePom"
+for v in pom.data.vertices:
+    bump = 1.0 + 0.065 * math.sin(v.co.x * 26.0) * math.cos(v.co.y * 26.0) * math.sin(v.co.z * 26.0)
+    v.co *= bump
+pom.data.update()
+for p in pom.data.polygons:
+    p.use_smooth = True
+pom.data.materials.append(mat_acc_head)
+beanie_parts.append(pom)
+join_to_group("Acc_Beanie", beanie_parts)
+
+# --- ACCESSORY 9: SURFACE-FITTED CHIBI NOSE BAND-AID (WITH PLANAR FABRIC UVS!) ---
+patch_parts = []
+bm_p = bmesh.new()
+uv_p = bm_p.loops.layers.uv.new("UVMap")
+n_pu, n_pv = 15, 7
+p_grid = []
+nb_z = nose_bridge.z - 0.055
+for iv in range(n_pv):
+    tv = -1.0 + 2.0 * (iv / (n_pv - 1))
+    row = []
+    for iu in range(n_pu):
+        tu = -1.0 + 2.0 * (iu / (n_pu - 1))
+        end_squeeze = math.sqrt(max(0.24, 1.0 - max(0.0, (abs(tu) - 0.62) / 0.38) ** 2))
+        px = tu * 0.21
+        pz = nb_z + tv * 0.064 * end_squeeze + 0.010 * tu * tu
+        surf = ray_surface((px, -3.0, pz), (0.0, 1.0, 0.0), (px, nose_bridge.y, pz))
+        row.append(bm_p.verts.new(surf + Vector((0.0, -0.036, 0.0))))
+    p_grid.append(row)
+
+for iv in range(n_pv - 1):
+    for iu in range(n_pu - 1):
+        f = bm_p.faces.new((p_grid[iv][iu], p_grid[iv][iu+1], p_grid[iv+1][iu+1], p_grid[iv+1][iu]))
+        u0, u1 = iu / (n_pu - 1), (iu + 1) / (n_pu - 1)
+        v0, v1 = iv / (n_pv - 1), (iv + 1) / (n_pv - 1)
+        for loop, uv_val in zip(f.loops, [(u0, v0), (u1, v0), (u1, v1), (u0, v1)]):
+            loop[uv_p].uv = uv_val
+
+bm_pad = bmesh.new()
+pad_grid = []
+for iv in range(1, n_pv - 1):
+    prow = []
+    for iu in range(4, n_pu - 4):
+        prow.append(bm_pad.verts.new(p_grid[iv][iu].co + Vector((0.0, -0.008, 0.0))))
+    pad_grid.append(prow)
+for iv in range(len(pad_grid) - 1):
+    for iu in range(len(pad_grid[0]) - 1):
+        bm_pad.faces.new((pad_grid[iv][iu], pad_grid[iv][iu+1], pad_grid[iv+1][iu+1], pad_grid[iv+1][iu]))
+
+bmesh.ops.solidify(bm_p, geom=list(bm_p.faces), thickness=0.020)
+bmesh.ops.recalc_face_normals(bm_p, faces=bm_p.faces)
+pm = bpy.data.meshes.new("NosePatchBase")
+bm_p.to_mesh(pm)
+bm_p.free()
+for p in pm.polygons:
+    p.use_smooth = True
+p_obj = bpy.data.objects.new("NosePatchBase", pm)
+bpy.context.scene.collection.objects.link(p_obj)
+p_obj.data.materials.append(mat_acc_patch)
+patch_parts.append(p_obj)
+
+bmesh.ops.solidify(bm_pad, geom=list(bm_pad.faces), thickness=0.010)
+bmesh.ops.recalc_face_normals(bm_pad, faces=bm_pad.faces)
+pdm = bpy.data.meshes.new("NosePatchPad")
+bm_pad.to_mesh(pdm)
+bm_pad.free()
+for p in pdm.polygons:
+    p.use_smooth = True
+pad_obj = bpy.data.objects.new("NosePatchPad", pdm)
+bpy.context.scene.collection.objects.link(pad_obj)
+pad_obj.data.materials.append(mat_acc_patch_pad)
+patch_parts.append(pad_obj)
+join_to_group("Acc_NosePatch", patch_parts)
+
+# --- ACCESSORY 10: TWIN SCULPTED GOLD CREST CUFF RINGS ---
+cring_parts = []
+for side in (-1.0, 1.0):
+    tip_pt = Vector((side * crest_l_peak.x, crest_l_peak.y, crest_l_peak.z))
+    root_pt = Vector((side * (crest_l_peak.x * 0.56), crest_l_peak.y - 0.62, crest_l_peak.z - 0.28))
+    axis = (tip_pt - root_pt).normalized()
+    u_vec = axis.cross(Vector((0, 0, 1))).normalized()
+    v_vec = axis.cross(u_vec).normalized()
+
+    for r_idx, (frac_tip, r_thick) in enumerate([(0.62, 0.032), (0.76, 0.028)]):
+        center = root_pt.lerp(tip_pt, frac_tip)
+        ring_pts = []
+        for k in range(28):
+            a = (k / 28.0) * math.pi * 2.0
+            rdir = (u_vec * math.cos(a) + v_vec * math.sin(a)).normalized()
+            hit, _, _, _ = head_bvh.ray_cast(center + rdir * 0.60, -rdir, 0.58)
+            if hit is not None and (hit - center).length < 0.36:
+                ring_pts.append(hit + rdir * (r_thick * 0.52))
+            else:
+                ring_pts.append(center + rdir * 0.16)
+
+        for _ in range(3):
+            ring_pts = [
+                (ring_pts[(k - 1) % len(ring_pts)] + ring_pts[k] * 2.0 + ring_pts[(k + 1) % len(ring_pts)]) * 0.25
+                for k in range(len(ring_pts))
+            ]
+        cring_parts.append(create_tube(f"CrestRing_{side}_{r_idx}", ring_pts, r_thick, segs=14, mat=mat_acc_gold, closed=True))
+
+join_to_group("Acc_CrestRings", cring_parts)
+
+# --- ACCESSORY 11: EDITORIAL MARBLED MOTHER-OF-PEARL STATEMENT DISCS (INSPIRED BY REFERENCE!) ---
+disc_parts = []
+for side in (-1.0, 1.0):
+    lobe = Vector((side * ear_l_lobe.x, ear_l_lobe.y, ear_l_lobe.z))
+    disc_r = 0.37
+    # Center hangs gracefully below pointed ear, angled 30 deg forward so the marbled face reads boldly in 3/4 & Front!
+    disc_center = lobe + Vector((side * 0.14, -0.05, -disc_r + 0.05))
+    yaw_rot = Matrix.Rotation(side * math.radians(-30.0), 3, 'Z') @ Matrix.Rotation(side * math.radians(10.0), 3, 'Y')
+    n_disc = 48
+
+    bm_d = bmesh.new()
+    uv_d = bm_d.loops.layers.uv.new("UVMap")
+    front_v = []
+    back_v = []
+    for k in range(n_disc):
+        a = (k / n_disc) * math.pi * 2.0
+        local_ring = Vector((0.0, math.cos(a) * disc_r, math.sin(a) * disc_r))
+        p_base = disc_center + (yaw_rot @ local_ring)
+        n_face = yaw_rot @ Vector((side, 0.0, 0.0))
+        front_v.append(bm_d.verts.new(p_base + n_face * 0.020))
+        back_v.append(bm_d.verts.new(p_base - n_face * 0.020))
+
+    n_face = yaw_rot @ Vector((side, 0.0, 0.0))
+    cf = bm_d.verts.new(disc_center + n_face * 0.025)
+    cb = bm_d.verts.new(disc_center - n_face * 0.025)
+
+    for k in range(n_disc):
+        k1 = (k + 1) % n_disc
+        a0 = (k / n_disc) * math.pi * 2.0
+        a1 = (k1 / n_disc) * math.pi * 2.0
+        u0, v0 = 0.5 + 0.49 * math.cos(a0), 0.5 + 0.49 * math.sin(a0)
+        u1, v1 = 0.5 + 0.49 * math.cos(a1), 0.5 + 0.49 * math.sin(a1)
+        f1 = bm_d.faces.new((cf, front_v[k], front_v[k1]))
+        for lp, uv_val in zip(f1.loops, [(0.5, 0.5), (u0, v0), (u1, v1)]):
+            lp[uv_d].uv = uv_val
+        f2 = bm_d.faces.new((cb, back_v[k1], back_v[k]))
+        for lp, uv_val in zip(f2.loops, [(0.5, 0.5), (u1, v1), (u0, v0)]):
+            lp[uv_d].uv = uv_val
+        bm_d.faces.new((front_v[k], back_v[k], back_v[k1], front_v[k1]))
+
+    bmesh.ops.recalc_face_normals(bm_d, faces=bm_d.faces)
+    dm = bpy.data.meshes.new(f"EditorialDiscInlay_{side}")
+    bm_d.to_mesh(dm)
+    bm_d.free()
+    for p in dm.polygons:
+        p.use_smooth = True
+    d_obj = bpy.data.objects.new(f"EditorialDiscInlay_{side}", dm)
+    bpy.context.scene.collection.objects.link(d_obj)
+    d_obj.data.materials.append(mat_acc_marble)
+    hoop_pivots[d_obj.name] = lobe + Vector((side * 0.02, 0.0, 0.01))
+    disc_parts.append(d_obj)
+
+    bezel_pts = []
+    for k in range(48):
+        a = (k / 48.0) * math.pi * 2.0
+        local_ring = Vector((0.0, math.cos(a) * (disc_r + 0.014), math.sin(a) * (disc_r + 0.014)))
+        bezel_pts.append(disc_center + (yaw_rot @ local_ring))
+    bz_obj = create_tube(f"EditorialDiscRim_{side}", bezel_pts, 0.028, segs=16, mat=mat_acc_gold, closed=True)
+    hoop_pivots[bz_obj.name] = lobe + Vector((side * 0.02, 0.0, 0.01))
+    disc_parts.append(bz_obj)
+
+join_to_group("Acc_EditorialDiscs", disc_parts)
+
+# --- ACCESSORY 12: SCULPTED STREETWEAR DENIM/TWILL BUCKET HAT (ZERO CREST CLIPPING!) ---
+bucket_parts = []
+bm_bk = bmesh.new()
+uv_bk = bm_bk.loops.layers.uv.new("UVMap")
+bk_center = Vector((0.0, -0.02, EYE_L.z + 0.36))
+n_bku = 64
+# Tall spacious crown clearing the full dilated crest envelope + wide streetwear stitched brim!
+bk_profile = [
+    (0.00, 1.72, 1.84, 0.00),  # wide flared brim outer edge
+    (0.18, 1.50, 1.62, 0.20),  # mid brim
+    (0.36, 1.28, 1.42, 0.38),  # brim-to-crown seam
+    (0.55, 1.25, 1.40, 0.72),  # lower crown wall
+    (0.75, 1.18, 1.32, 1.06),  # mid crown wall
+    (0.92, 0.98, 1.10, 1.32),  # upper crown bevel
+    (1.00, 0.68, 0.78, 1.40),  # flat top rim
+]
+bk_rings = []
+for p_idx, (tv, rx, ry, dz) in enumerate(bk_profile):
+    ring = []
+    for iu in range(n_bku):
+        ang = (iu / n_bku) * math.pi * 2.0
+        sx = math.sin(ang)
+        sy = -math.cos(ang)
+        tilt_z = -0.10 * sy
+        pt = Vector((
+            bk_center.x + sx * rx,
+            bk_center.y + sy * ry,
+            bk_center.z + dz + tilt_z,
+        ))
+        # Strict 5x5 dilated head-envelope clearance guarantee on crown wall -> ZERO crest clipping!
+        if p_idx >= 2:
+            rel = pt - dome_center
+            r_cur = rel.length
+            elev_cur = math.asin(max(-1.0, min(1.0, rel.z / max(1e-4, r_cur))))
+            env_r = sample_head_envelope(ang, elev_cur)
+            if r_cur < env_r + 0.115:
+                pt = dome_center + rel.normalized() * (env_r + 0.115)
+        ring.append(bm_bk.verts.new(pt))
+    bk_rings.append(ring)
+
+for ir in range(len(bk_rings) - 1):
+    for iu in range(n_bku):
+        iu1 = (iu + 1) % n_bku
+        f = bm_bk.faces.new((bk_rings[ir][iu], bk_rings[ir][iu1], bk_rings[ir+1][iu1], bk_rings[ir+1][iu]))
+        u0, u1 = (iu / n_bku) * 4.0, ((iu + 1) / n_bku) * 4.0
+        v0, v1 = bk_profile[ir][0] * 2.0, bk_profile[ir+1][0] * 2.0
+        for lp, uv_val in zip(f.loops, [(u0, v0), (u1, v0), (u1, v1), (u0, v1)]):
+            lp[uv_bk].uv = uv_val
+
+top_bk_z = max(v.co.z for v in bk_rings[-1]) + 0.02
+top_bk = bm_bk.verts.new(Vector((bk_center.x, bk_center.y, top_bk_z)))
+for iu in range(n_bku):
+    iu1 = (iu + 1) % n_bku
+    f = bm_bk.faces.new((bk_rings[-1][iu], bk_rings[-1][iu1], top_bk))
+    for lp in f.loops:
+        lp[uv_bk].uv = (0.5, 2.0)
+
+for _ in range(2):
+    bmesh.ops.smooth_vert(bm_bk, verts=list(bm_bk.verts), factor=0.22, use_axis_x=True, use_axis_y=True, use_axis_z=True)
+bmesh.ops.solidify(bm_bk, geom=list(bm_bk.faces), thickness=0.038)
+bmesh.ops.recalc_face_normals(bm_bk, faces=bm_bk.faces)
+bkm = bpy.data.meshes.new("BucketHat")
+bm_bk.to_mesh(bkm)
+bm_bk.free()
+for p in bkm.polygons:
+    p.use_smooth = True
+bk_obj = bpy.data.objects.new("BucketHat", bkm)
+bpy.context.scene.collection.objects.link(bk_obj)
+bk_obj.data.materials.append(mat_acc_bucket)
+bucket_parts.append(bk_obj)
+join_to_group("Acc_BucketHat", bucket_parts)
+
+# --- ACCESSORY 13: Y2K / ANIME 5-POINT STAR SUNGLASSES ---
+star_sh_parts = []
+st_x = EYE_L.x + 0.06
+st_z = EYE_L.z + 0.01
+
+def star_lens_point(side, u):
+    # Smoothly rounded 5-point star silhouette!
+    ang = u * math.pi * 2.0 + math.pi * 0.1
+    wave = 0.5 + 0.5 * math.cos(5.0 * (ang - math.pi * 0.5))
+    r = 0.195 + 0.125 * (wave ** 1.35)
+    px = side * st_x + math.cos(ang) * r
+    pz = st_z + math.sin(ang) * r
+    wrap_y = gl_y - 0.025 + 0.08 * ((abs(px) - 0.15) ** 2)
+    return Vector((px, wrap_y, pz))
+
+for side in (-1.0, 1.0):
+    s_pts = [star_lens_point(side, k / 60.0) for k in range(60)]
+    star_sh_parts.append(create_tube(f"StarRim_{side}", s_pts, 0.022, segs=14, mat=mat_acc_gold, closed=True, fixed_up=Vector((0, -1, 0))))
+
+    bpy.ops.mesh.primitive_circle_add(vertices=50, radius=1.0, fill_type='TRIFAN', location=(0, 0, 0))
+    sl = bpy.context.active_object
+    sl.name = f"StarLens_{side}"
+    c_st = sum(s_pts, Vector()) / len(s_pts)
+    c_st.y -= 0.012
+    for v in sl.data.vertices:
+        if v.co.length < 0.01:
+            v.co = c_st
+        else:
+            u = (math.atan2(v.co.y, v.co.x) / (math.pi * 2.0)) % 1.0
+            v.co = star_lens_point(side, u).lerp(c_st, 0.05)
+    sl.data.update()
+    for p in sl.data.polygons:
+        p.use_smooth = True
+    sl.data.materials.append(mat_acc_lens_star)
+    star_sh_parts.append(sl)
+
+    # Delicate metallic temple arms
+    outer_p = star_lens_point(side, 0.0 if side > 0 else 0.5)
+    s_arm = [
+        outer_p,
+        Vector((side * (temple_l.x + 0.07), (outer_p.y + temple_l.y) * 0.5, st_z + 0.04)),
+        Vector((side * (ear_top_l.x + 0.02), ear_top_l.y + 0.06, ear_top_l.z + 0.08)),
+        Vector((side * (ear_top_l.x - 0.02), ear_top_l.y + 0.28, ear_top_l.z - 0.05)),
+    ]
+    star_sh_parts.append(create_tube(f"StarArm_{side}", s_arm, 0.018, segs=10, mat=mat_acc_gold))
+
+st_bridge = [
+    Vector((-0.14, nose_bridge.y - 0.08, st_z + 0.04)),
+    Vector((0.0, nose_bridge.y - 0.055, st_z + 0.075)),
+    Vector((0.14, nose_bridge.y - 0.08, st_z + 0.04)),
+]
+star_sh_parts.append(create_tube("StarBridge", st_bridge, 0.018, segs=10, mat=mat_acc_gold))
+join_to_group("Acc_StarShades", star_sh_parts)
+
+# --- ACCESSORY 14: EDITORIAL 3D CRYSTAL PEARLS & MICRO-GEMS ON CHEEKS & EYE CORNERS! ---
+gem_parts = []
+gem_specs = [
+    # (x_offset, z_offset_from_eye, radius, is_pearl)
+    (0.55, -0.02, 0.048, False),  # outer eye corner faceted crystal
+    (0.64, -0.11, 0.034, True),   # temple micro-pearl
+    (0.46, -0.22, 0.040, False),  # upper cheek sparkle crystal
+    (0.35, -0.27, 0.028, True),   # inner under-eye pearl
+    (0.14, +0.02, 0.030, True),   # inner tear-duct editorial pearl
+]
+for side in (-1.0, 1.0):
+    for g_idx, (gx, gz, gr, is_p) in enumerate(gem_specs):
+        surf = ray_surface((side * gx, -3.0, EYE_L.z + gz), (0.0, 1.0, 0.0), (side * gx, -1.45, EYE_L.z + gz))
+        if is_p:
+            bpy.ops.mesh.primitive_uv_sphere_add(segments=14, ring_count=10, radius=gr, location=surf + Vector((0, -gr * 0.45, 0)))
+        else:
+            bpy.ops.mesh.primitive_ico_sphere_add(subdivisions=1, radius=gr, location=surf + Vector((0, -gr * 0.42, 0)))
+        g_o = bpy.context.active_object
+        g_o.name = f"FaceGem_{side}_{g_idx}"
+        for p in g_o.data.polygons:
+            p.use_smooth = is_p  # faceted gems stay crisp-cut; pearls stay glossy smooth!
+        g_o.data.materials.append(mat_acc_pearl if is_p else mat_acc_gem)
+        gem_parts.append(g_o)
+join_to_group("Acc_FaceGems", gem_parts)
+
+# =========================================================
+# 13. NORMALIZE & EXPORT DRACO-COMPRESSED HEAD GLB + TEXTURED ACCESSORIES GLB!
+# =========================================================
+pts = [v.co for v in head_obj.data.vertices]
+mins = Vector((min(v.x for v in pts), min(v.y for v in pts), min(v.z for v in pts)))
+maxs = Vector((max(v.x for v in pts), max(v.y for v in pts), max(v.z for v in pts)))
+head_center = Vector((0.0, (mins.y + maxs.y) * 0.5, (mins.z + maxs.z) * 0.5))
+height = maxs.z - mins.z
+scale = 1.82 / height
+
+print(f"Final v10 Chibi Head width={maxs.x - mins.x:.3f}, height={height:.3f}, scale={scale:.4f}")
+
+# Print exact normalized cheek & eye coordinates for shader-driven blush/makeup/tattoos!
+cheek_l_norm = (Vector((0.52, -1.36, 15.96)) - head_center) * scale
+eye_l_norm = (EYE_L - head_center) * scale
+mouth_norm = (Vector((0.0, MOUTH_Y, MOUTH_Z)) - head_center) * scale
+nose_norm = (nose_bridge - head_center) * scale
+print(f"Normalized Landmarks (glTF X,Y,Z): CheekL=({cheek_l_norm.x:.3f},{cheek_l_norm.z:.3f},{-cheek_l_norm.y:.3f}) EyeL=({eye_l_norm.x:.3f},{eye_l_norm.z:.3f},{-eye_l_norm.y:.3f}) Mouth=({mouth_norm.x:.3f},{mouth_norm.z:.3f},{-mouth_norm.y:.3f}) Nose=({nose_norm.x:.3f},{nose_norm.z:.3f},{-nose_norm.y:.3f})")
+
+root = bpy.data.objects.new("FetumojiRoot", None)
+bpy.context.scene.collection.objects.link(root)
+
+head_parts = [
+    head_obj, eye_l_obj, eye_r_obj,
+    teeth_upper_obj, teeth_lower_obj, gum_upper_obj, gum_lower_obj,
+    tongue_obj, mouth_dome_obj,
+]
+
+for o in head_parts:
+    if o in (eye_l_obj, eye_r_obj):
+        o.location = (o.location - head_center) * scale
+        o.data.transform(Matrix.Scale(scale, 4))
+    else:
+        if o.data.shape_keys:
+            for kb in o.data.shape_keys.key_blocks:
+                kb.value = 0.0
+                for pt in kb.data:
+                    pt.co = (pt.co - head_center) * scale
+        else:
+            for v in o.data.vertices:
+                v.co = (v.co - head_center) * scale
+        o.data.update()
+        o.data.validate()
+    o.parent = root
+
+# Export DRACO-COMPRESSED HEAD GLB with LOSSLESS Color (COLOR_0) + _LOOKDEV!
+bpy.ops.object.select_all(action='DESELECT')
+root.select_set(True)
+for o in head_parts:
+    o.select_set(True)
+
+bpy.ops.export_scene.gltf(
+    filepath=OUT_HEAD_GLB,
+    export_format='GLB',
+    use_selection=True,
+    export_morph=True,
+    export_morph_normal=False,
+    export_normals=True,
+    export_texcoords=True,
+    export_vertex_color='ACTIVE',
+    export_all_vertex_colors=False,
+    export_attributes=True,
+    export_materials='EXPORT',
+    export_yup=True,
+    export_draco_mesh_compression_enable=True,
+    export_draco_mesh_compression_level=6,
+    export_draco_position_quantization=14,
+    export_draco_normal_quantization=10,
+    export_draco_color_quantization=10,
+    export_draco_generic_quantization=12,
+)
+print(f"Exported v10 Draco Head GLB: {OUT_HEAD_GLB} ({os.path.getsize(OUT_HEAD_GLB) / 1024:.1f} KB)")
+
+# Normalize, generate clean box UVs on any accessory missing explicit UVs, & export ACCESSORIES GLB!
+acc_root = bpy.data.objects.new("AccessoriesRoot", None)
+bpy.context.scene.collection.objects.link(acc_root)
+
+all_acc_objs = []
+for gname, objs in acc_groups.items():
+    grp = objs[0]
+    grp.parent = acc_root
+    all_acc_objs.append(grp)
+    for o in objs[1:]:
+        o.data.transform(o.matrix_world)
+        o.matrix_world = Matrix.Identity(4)
+        if o.name in hoop_pivots:
+            piv = hoop_pivots[o.name]
+            o.location = (piv - head_center) * scale
+            for v in o.data.vertices:
+                v.co = (v.co - piv) * scale
+        else:
+            for v in o.data.vertices:
+                v.co = (v.co - head_center) * scale
+        assign_box_uvs(o.data, uv_scale=2.6)
+        o.data.update()
+        o.data.validate()
+        o.parent = grp
+        all_acc_objs.append(o)
+
+bpy.ops.object.select_all(action='DESELECT')
+acc_root.select_set(True)
+for o in all_acc_objs:
+    o.select_set(True)
+
+bpy.ops.export_scene.gltf(
+    filepath=OUT_ACC_GLB,
+    export_format='GLB',
+    use_selection=True,
+    export_normals=True,
+    export_texcoords=True,
+    export_materials='EXPORT',
+    export_yup=True,
+    export_draco_mesh_compression_enable=True,
+    export_draco_mesh_compression_level=6,
+)
+print(f"Exported v10 Draco Accessories GLB: {OUT_ACC_GLB} ({os.path.getsize(OUT_ACC_GLB) / 1024:.1f} KB)")
+
+# =========================================================
+# 14. RENDER 5 V9 VERIFICATION CHECKS (CHIBI PROPORTIONS, ^ ^ LAUGH, SLEEPY+PATCH, BEANIE+RINGS, SHADES+CANS!)
+# =========================================================
+scene = bpy.context.scene
+scene.render.engine = 'CYCLES'
+scene.cycles.device = 'CPU'
+scene.cycles.samples = 28
+scene.cycles.use_denoising = False
+scene.render.resolution_x = 512
+scene.render.resolution_y = 512
+scene.view_settings.view_transform = 'AgX'
+
+world = bpy.data.worlds.new("AppleStudioWorld")
+scene.world = world
+world.use_nodes = True
+bg = world.node_tree.nodes.get("Background")
+if bg:
+    bg.inputs[0].default_value = (0.94, 0.95, 0.97, 1.0)
+    bg.inputs[1].default_value = 0.55
+
+def add_area_light(name, loc, target, energy, size, color=(1, 1, 1)):
+    ld = bpy.data.lights.new(name, type='AREA')
+    ld.energy = energy
+    ld.size = size
+    ld.color = color
+    lo = bpy.data.objects.new(name, ld)
+    scene.collection.objects.link(lo)
+    lo.location = loc
+    lo.rotation_euler = (Vector(target) - Vector(loc)).to_track_quat('-Z', 'Y').to_euler()
+    return lo
+
+add_area_light("Key", (2.0, -3.2, 2.2), (0, 0, 0), 95, 1.3, (1.0, 0.985, 0.965))
+add_area_light("Fill", (-2.6, -2.0, 0.3), (0, 0, 0), 30, 2.4, (0.88, 0.94, 1.0))
+add_area_light("Rim", (0.0, 2.6, 2.0), (0, 0, 0), 65, 1.8, (0.95, 0.97, 1.0))
+
+cam_data = bpy.data.cameras.new("Cam")
+cam_data.lens = 58
+cam_obj = bpy.data.objects.new("Cam", cam_data)
+scene.collection.objects.link(cam_obj)
+scene.camera = cam_obj
+
+morph_objs = [head_obj, teeth_upper_obj, gum_upper_obj, teeth_lower_obj, gum_lower_obj, tongue_obj]
+
+def set_acc_visible(active_names):
+    for gname, objs in acc_groups.items():
+        vis = gname in active_names
+        for o in objs:
+            o.hide_render = not vis
+
+def render_shot(filename, cam_loc, target=(0, 0, 0.02), shapes=None, accs=()):
+    set_acc_visible(set(accs))
+    for o in morph_objs:
+        if o and o.data.shape_keys:
+            for kb in o.data.shape_keys.key_blocks:
+                kb.value = 0.0
+    if shapes:
+        for k, val in shapes.items():
+            for o in morph_objs:
+                if o and o.data.shape_keys and k in o.data.shape_keys.key_blocks:
+                    o.data.shape_keys.key_blocks[k].value = val
+    cam_obj.location = Vector(cam_loc)
+    cam_obj.rotation_euler = (Vector(target) - cam_obj.location).to_track_quat('-Z', 'Y').to_euler()
+    scene.render.filepath = os.path.join(SCRATCH_DIR, filename)
+    bpy.ops.render.render(write_still=True)
+
+render_shot("v10_neutral_sockets.png", (1.2, -3.2, 0.12))
+render_shot("v10_laugh_teeth_darkmouth.png", (1.0, -3.4, 0.10), shapes={
+    "eyeHappyLeft": 1.0, "eyeHappyRight": 1.0, "mouthSmileLeft": 1.0, "mouthSmileRight": 1.0,
+    "cheekSquintLeft": 0.9, "cheekSquintRight": 0.9, "jawOpen": 0.85
+})
+render_shot("v10_beanie_fullcover.png", (1.5, -3.5, 0.25), shapes={
+    "mouthSmileLeft": 0.85, "mouthSmileRight": 0.85, "jawOpen": 0.42
+}, accs=("Acc_Beanie", "Acc_NosePatch", "Acc_EarHoops"))
+render_shot("v10_beanie_back.png", (1.8, 3.4, 0.35), accs=("Acc_Beanie",))
+render_shot("v10_editorial_discs_gems.png", (1.3, -3.5, 0.12), shapes={
+    "mouthSmileLeft": 0.75, "mouthSmileRight": 0.45, "eyeSquintLeft": 0.4
+}, accs=("Acc_EditorialDiscs", "Acc_FaceGems", "Acc_CrestRings"))
+render_shot("v10_bucket_starshades.png", (1.2, -3.6, 0.18), shapes={
+    "mouthSmileLeft": 0.85, "mouthSmileRight": 0.85, "jawOpen": 0.45
+}, accs=("Acc_BucketHat", "Acc_StarShades", "Acc_EarHoops"))
+print("ALL V10 VERIFICATION RENDERS COMPLETE!")
