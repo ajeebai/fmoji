@@ -1,4 +1,10 @@
-import { ExpressionPreset, MemojiConfig, StyleVibe } from './types'
+import {
+  ExpressionPreset,
+  MemojiConfig,
+  StyleVibe,
+  TattooStamp,
+  UniversalTattooKind,
+} from './types'
 
 /** Locked canonical Porcelain skin look for the deployed studio */
 export const LOCKED_SKIN = {
@@ -10,12 +16,53 @@ export const LOCKED_SKIN = {
   skinNormalSize: 1,
 } as const
 
+export const UNIVERSAL_TATTOO_META: {
+  kind: UniversalTattooKind
+  label: string
+  icon: string
+  defaultU: number
+  defaultV: number
+  defaultSize: number
+  defaultMirrored: boolean
+}[] = [
+  { kind: 'star', label: 'Star', icon: '✦', defaultU: 0.69, defaultV: 0.34, defaultSize: 0.85, defaultMirrored: false },
+  { kind: 'heart', label: 'Heart', icon: '💖', defaultU: 0.68, defaultV: 0.33, defaultSize: 0.85, defaultMirrored: true },
+  { kind: 'bolt', label: 'Bolt', icon: '⚡', defaultU: 0.70, defaultV: 0.34, defaultSize: 0.9, defaultMirrored: false },
+  { kind: 'moon', label: 'Moon', icon: '🌙', defaultU: 0.5, defaultV: 0.65, defaultSize: 0.85, defaultMirrored: false },
+  { kind: 'moth', label: 'Moth', icon: '🦋', defaultU: 0.5, defaultV: 0.66, defaultSize: 0.95, defaultMirrored: false },
+  { kind: 'sigil', label: 'Sigil', icon: '🕸️', defaultU: 0.71, defaultV: 0.36, defaultSize: 0.92, defaultMirrored: true },
+  { kind: 'tear', label: 'Tear', icon: '💧', defaultU: 0.66, defaultV: 0.35, defaultSize: 0.72, defaultMirrored: false },
+  { kind: 'runes', label: 'Runes', icon: '🔱', defaultU: 0.5, defaultV: 0.66, defaultSize: 0.85, defaultMirrored: false },
+  { kind: 'freckles', label: 'Freckles', icon: '✨', defaultU: 0.65, defaultV: 0.35, defaultSize: 1.0, defaultMirrored: true },
+]
+
+let stampCounter = 1
+export function createTattooStamp(
+  kind: UniversalTattooKind,
+  color = '#1d1d1f',
+  existingCount = 0
+): TattooStamp {
+  const meta = UNIVERSAL_TATTOO_META.find((m) => m.kind === kind) ?? UNIVERSAL_TATTOO_META[0]
+  // Slight organic offset when adding multiple stamps so they don't stack invisibly on top of each other
+  const stagger = (existingCount % 3) * 0.045
+  return {
+    id: `tat_${Date.now()}_${stampCounter++}`,
+    kind,
+    u: Math.min(0.86, Math.max(0.14, meta.defaultU + (existingCount % 2 === 1 ? -stagger : stagger))),
+    v: Math.min(0.84, Math.max(0.14, meta.defaultV + (existingCount >= 2 ? 0.08 : 0))),
+    size: meta.defaultSize,
+    rotation: 0,
+    color,
+    mirrored: meta.defaultMirrored,
+  }
+}
+
 export const DEFAULT_CONFIG: MemojiConfig = {
   ...LOCKED_SKIN,
   makeup: 'none',
   makeupColor: '#ff3b5c',
   lipGloss: 0.55,
-  tattoo: 'none',
+  tattoos: [],
   tattooColor: '#1d1d1f',
   eyewear: 'none',
   eyewearColor: '#1d1d1f',
@@ -27,20 +74,6 @@ export const DEFAULT_CONFIG: MemojiConfig = {
   lighting: 'apple',
   showAnimeFx: true,
 }
-
-export const SKIN_SWATCHES = [
-  { name: 'Porcelain', color: '#f5f6fa' },
-  { name: 'Warm Ivory', color: '#fce8d8' },
-  { name: 'Peach Clay', color: '#f5c7a9' },
-  { name: 'Honey', color: '#dca06e' },
-  { name: 'Caramel', color: '#a86b45' },
-  { name: 'Espresso', color: '#6b422d' },
-  { name: 'Ice Blue', color: '#cbe6f5' },
-  { name: 'Mint Alien', color: '#b7f0d4' },
-  { name: 'Lavender', color: '#d8c4ff' },
-  { name: 'Blossom', color: '#fbc5d8' },
-  { name: 'Graphite', color: '#2c2f3a' },
-]
 
 export const BG_SWATCHES = [
   { name: 'Studio White', color: '#f2f3f7' },
@@ -94,7 +127,7 @@ export const STYLE_VIBES: StyleVibe[] = [
     label: 'Pure',
     emoji: '🤍',
     presetId: 'neutral',
-    patch: { ...DEFAULT_CONFIG },
+    patch: { ...DEFAULT_CONFIG, tattoos: [] },
   },
   {
     id: 'editorial',
@@ -106,7 +139,7 @@ export const STYLE_VIBES: StyleVibe[] = [
       lipGloss: 0.95,
       makeup: 'editorialWing',
       makeupColor: '#ff3b5c',
-      tattoo: 'none',
+      tattoos: [],
       eyewear: 'faceGems',
       headwear: 'none',
       earrings: 'discs',
@@ -126,7 +159,18 @@ export const STYLE_VIBES: StyleVibe[] = [
       lipGloss: 0.55,
       makeup: 'softGlam',
       makeupColor: '#fb923c',
-      tattoo: 'starFreckles',
+      tattoos: [
+        {
+          id: 'vibe_cozy_freckles',
+          kind: 'freckles',
+          u: 0.65,
+          v: 0.35,
+          size: 0.95,
+          rotation: 0,
+          color: '#854d0e',
+          mirrored: true,
+        },
+      ],
       tattooColor: '#854d0e',
       eyewear: 'nosePatch',
       eyewearColor: '#1d1d1f',
@@ -149,7 +193,28 @@ export const STYLE_VIBES: StyleVibe[] = [
       lipGloss: 0.85,
       makeup: 'cyberChrome',
       makeupColor: '#06b6d4',
-      tattoo: 'cyberSigil',
+      tattoos: [
+        {
+          id: 'vibe_cyber_sigil',
+          kind: 'sigil',
+          u: 0.71,
+          v: 0.36,
+          size: 0.9,
+          rotation: -12,
+          color: '#1d1d1f',
+          mirrored: true,
+        },
+        {
+          id: 'vibe_cyber_star',
+          kind: 'star',
+          u: 0.5,
+          v: 0.65,
+          size: 0.72,
+          rotation: 0,
+          color: '#1d1d1f',
+          mirrored: false,
+        },
+      ],
       tattooColor: '#1d1d1f',
       eyewear: 'starShades',
       eyewearColor: '#ff3b5c',
@@ -171,7 +236,18 @@ export const STYLE_VIBES: StyleVibe[] = [
       ...LOCKED_SKIN,
       lipGloss: 0.4,
       makeup: 'none',
-      tattoo: 'lightning',
+      tattoos: [
+        {
+          id: 'vibe_street_bolt',
+          kind: 'bolt',
+          u: 0.7,
+          v: 0.34,
+          size: 0.86,
+          rotation: 8,
+          color: '#1d1d1f',
+          mirrored: false,
+        },
+      ],
       tattooColor: '#1d1d1f',
       eyewear: 'shades',
       eyewearColor: '#1d1d1f',
@@ -194,7 +270,18 @@ export const STYLE_VIBES: StyleVibe[] = [
       lipGloss: 0.9,
       makeup: 'dollBlush',
       makeupColor: '#f472b6',
-      tattoo: 'cheekHearts',
+      tattoos: [
+        {
+          id: 'vibe_kawaii_heart',
+          kind: 'heart',
+          u: 0.68,
+          v: 0.33,
+          size: 0.82,
+          rotation: 10,
+          color: '#e11d48',
+          mirrored: true,
+        },
+      ],
       tattooColor: '#e11d48',
       eyewear: 'none',
       headwear: 'crown',
@@ -487,15 +574,12 @@ export function generateRandomLook(): { config: MemojiConfig; presetId: string }
     'glossyGoth',
     'cyberChrome',
   ])
-  const tattoo = pick<MemojiConfig['tattoo']>([
-    'none',
-    'starFreckles',
-    'cyberSigil',
-    'cheekHearts',
-    'teardrop',
-    'lightning',
-    'tribalLines',
-  ])
+  const tattooColor = pick(TATTOO_SWATCHES.slice(0, 4)).color
+  const tattoos: TattooStamp[] =
+    Math.random() > 0.32
+      ? [createTattooStamp(pick(UNIVERSAL_TATTOO_META).kind, tattooColor, 0)]
+      : []
+
   const lighting = pick<MemojiConfig['lighting']>(['apple', 'warm', 'neon', 'rim', 'noir'])
   const preset = pick(EXPRESSION_PRESETS)
 
@@ -507,8 +591,8 @@ export function generateRandomLook(): { config: MemojiConfig; presetId: string }
       lipGloss: 0.45 + Math.random() * 0.5,
       makeup,
       makeupColor: pick(MAKEUP_SWATCHES).color,
-      tattoo,
-      tattooColor: pick(TATTOO_SWATCHES.slice(0, 4)).color,
+      tattoos,
+      tattooColor,
       eyewear,
       eyewearColor: pick(ACCENT_SWATCHES).color,
       headwear,

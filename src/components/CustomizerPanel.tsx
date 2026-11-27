@@ -1,23 +1,45 @@
 import { RefObject, useState } from 'react'
-import { ChevronDown, ChevronUp, Dices, Pipette, Sparkles } from 'lucide-react'
+import {
+  ChevronDown,
+  ChevronUp,
+  Dices,
+  FlipHorizontal2,
+  Hand,
+  Pipette,
+  Sparkles,
+  Trash2,
+  X,
+} from 'lucide-react'
 import {
   ACCENT_SWATCHES,
   BG_SWATCHES,
   MAKEUP_SWATCHES,
   STYLE_VIBES,
   TATTOO_SWATCHES,
+  UNIVERSAL_TATTOO_META,
 } from '../presets'
 import {
   BlendshapeMap,
   EarringType,
   EyewearType,
-  FaceTattooType,
   HeadwearType,
   LightingPreset,
   MakeupStyle,
   MemojiConfig,
   StyleVibe,
+  TattooStamp,
+  UniversalTattooKind,
 } from '../types'
+
+export type CategoryId =
+  | 'vibes'
+  | 'makeup'
+  | 'tattoos'
+  | 'eyewear'
+  | 'headwear'
+  | 'jewelry'
+  | 'face'
+  | 'studio'
 
 interface CustomizerPanelProps {
   config: MemojiConfig
@@ -27,18 +49,18 @@ interface CustomizerPanelProps {
   isLive: boolean
   onApplyVibe: (vibe: StyleVibe) => void
   onRandomize: () => void
+  activeCategory: CategoryId
+  onChangeCategory: (cat: CategoryId) => void
+  selectedTattooId: string | null
+  onSelectTattoo: (id: string | null) => void
+  onAddTattoo: (kind: UniversalTattooKind) => void
+  onUpdateTattoo: (id: string, patch: Partial<TattooStamp>) => void
+  onRemoveTattoo: (id: string) => void
+  onClearTattoos: () => void
+  igPreview: boolean
+  onToggleIgPreview: () => void
   drawerRef?: RefObject<HTMLElement>
 }
-
-type CategoryId =
-  | 'vibes'
-  | 'makeup'
-  | 'tattoos'
-  | 'eyewear'
-  | 'headwear'
-  | 'jewelry'
-  | 'face'
-  | 'studio'
 
 const CATEGORIES: { id: CategoryId; label: string }[] = [
   { id: 'vibes', label: 'Vibes' },
@@ -138,29 +160,64 @@ export function CustomizerPanel({
   isLive,
   onApplyVibe,
   onRandomize,
+  activeCategory,
+  onChangeCategory,
+  selectedTattooId,
+  onSelectTattoo,
+  onAddTattoo,
+  onUpdateTattoo,
+  onRemoveTattoo,
+  onClearTattoos,
+  igPreview,
+  onToggleIgPreview,
   drawerRef,
 }: CustomizerPanelProps) {
-  const [category, setCategory] = useState<CategoryId>('vibes')
   const [collapsed, setCollapsed] = useState(false)
+
+  const selectedStamp =
+    config.tattoos.find((t) => t.id === selectedTattooId) ??
+    config.tattoos[config.tattoos.length - 1] ??
+    null
 
   return (
     <section
       ref={drawerRef}
       className="pointer-events-auto absolute inset-x-0 bottom-0 z-20 rounded-t-[24px] border-t border-black/[0.06] bg-white/92 shadow-[0_-6px_28px_rgba(0,0,0,0.06)] backdrop-blur-2xl"
     >
-      {/* Slim Apple Category Tab Bar + Collapse Toggle */}
-      <div className="relative flex items-center justify-center border-b border-black/[0.05] px-10 py-2">
+      {/* Slim Apple Category Tab Bar + IG Story Circle Preview Button + Collapse Toggle */}
+      <div className="relative flex items-center justify-center border-b border-black/[0.05] px-24 py-2">
+        {/* Left: 1-Click Instagram Circle Profile Picture Preview Toggle */}
+        <button
+          onClick={onToggleIgPreview}
+          title="Preview circular Instagram profile picture crop with animated Story ring"
+          className={`absolute left-3 flex items-center gap-1.5 rounded-full py-1 pl-1.5 pr-2.5 text-[11px] font-semibold transition active:scale-95 ${
+            igPreview
+              ? 'bg-[#1D1D1F] text-white shadow-sm'
+              : 'bg-[#F2F2F7] text-[#1D1D1F] hover:bg-[#E5E5EA]'
+          }`}
+        >
+          <span className="relative flex h-4 w-4 items-center justify-center rounded-full p-[1.5px]">
+            <span className="ig-story-gradient-spin absolute inset-0 rounded-full" />
+            <span
+              className={`relative h-full w-full rounded-full ${
+                igPreview ? 'bg-[#1D1D1F]' : 'bg-white'
+              }`}
+            />
+          </span>
+          <span className="hidden sm:inline">IG PFP</span>
+        </button>
+
         <div className="no-scrollbar flex items-center gap-1 overflow-x-auto">
           {CATEGORIES.map((cat) => {
-            const active = category === cat.id && !collapsed
+            const active = activeCategory === cat.id && !collapsed
             return (
               <button
                 key={cat.id}
                 onClick={() => {
-                  if (category === cat.id && collapsed) {
+                  if (activeCategory === cat.id && collapsed) {
                     setCollapsed(false)
                   } else {
-                    setCategory(cat.id)
+                    onChangeCategory(cat.id)
                     setCollapsed(false)
                   }
                 }}
@@ -187,9 +244,9 @@ export function CustomizerPanel({
 
       {/* Compact Content-Hugging Controls (overlay drawer: zero canvas resize or jump!) */}
       {!collapsed && (
-        <div className="max-h-[160px] overflow-y-auto px-5 py-2.5">
+        <div className="max-h-[168px] overflow-y-auto px-5 py-2.5">
           <div className="mx-auto max-w-4xl">
-            {category === 'vibes' && (
+            {activeCategory === 'vibes' && (
               <div className="space-y-2">
                 <div className="no-scrollbar flex items-center gap-2 overflow-x-auto px-0.5 py-1">
                   {STYLE_VIBES.map((vibe) => (
@@ -213,12 +270,12 @@ export function CustomizerPanel({
                 </div>
 
                 <p className="text-center text-[11px] text-[#86868B]">
-                  Tap a curated vibe to jump right in, or mix Makeup, Tattoos, Eyewear, Headwear & Jewelry.
+                  Tap a curated vibe to jump right in, or mix Makeup, draggable Tattoos, Eyewear, Headwear & Jewelry.
                 </p>
               </div>
             )}
 
-            {category === 'makeup' && (
+            {activeCategory === 'makeup' && (
               <div className="space-y-2">
                 <div className="no-scrollbar flex items-center gap-2 overflow-x-auto px-0.5 py-1">
                   {(
@@ -271,47 +328,159 @@ export function CustomizerPanel({
               </div>
             )}
 
-            {category === 'tattoos' && (
+            {activeCategory === 'tattoos' && (
               <div className="space-y-2">
-                <div className="no-scrollbar flex items-center gap-2 overflow-x-auto px-0.5 py-1">
-                  {(
-                    [
-                      { id: 'none', label: 'None', icon: '🫧' },
-                      { id: 'starFreckles', label: 'Star Freckles', icon: '⭐' },
-                      { id: 'cyberSigil', label: 'Cyber Sigil', icon: '🕸️' },
-                      { id: 'cheekHearts', label: 'Cheek Hearts', icon: '💖' },
-                      { id: 'teardrop', label: 'Gothic Tears', icon: '💧' },
-                      { id: 'lightning', label: 'Anime Bolt', icon: '⚡' },
-                      { id: 'tribalLines', label: 'Runic Lines', icon: '🔱' },
-                    ] as { id: FaceTattooType; label: string; icon: string }[]
-                  ).map((item) => (
-                    <PillOption
-                      key={item.id}
-                      label={item.label}
-                      icon={item.icon}
-                      active={config.tattoo === item.id}
-                      onClick={() => onChangeConfig({ tattoo: item.id })}
-                    />
-                  ))}
+                {/* Row 1: Universal Draggable Tattoo Stamps */}
+                <div className="no-scrollbar flex items-center gap-1.5 overflow-x-auto px-0.5 py-0.5">
+                  {UNIVERSAL_TATTOO_META.map((item) => {
+                    const isSelectedKind = selectedStamp?.kind === item.kind
+                    return (
+                      <button
+                        key={item.kind}
+                        onClick={() => onAddTattoo(item.kind)}
+                        title={`Add ${item.label} tattoo — then drag on the 3D face to place!`}
+                        className={`flex shrink-0 items-center gap-1.5 rounded-full px-2.5 py-1 text-[12px] font-medium transition active:scale-95 ${
+                          isSelectedKind
+                            ? 'bg-[#007AFF]/12 text-[#007AFF] ring-1.5 ring-[#007AFF]'
+                            : 'bg-[#F2F2F7] text-[#3A3A3C] hover:bg-[#E5E5EA]'
+                        }`}
+                      >
+                        <span className="text-[13px] leading-none">{item.icon}</span>
+                        <span>{item.label}</span>
+                      </button>
+                    )
+                  })}
+
+                  {config.tattoos.length > 0 && (
+                    <button
+                      onClick={onClearTattoos}
+                      title="Remove all tattoos"
+                      className="ml-auto flex shrink-0 items-center gap-1 rounded-full bg-[#FF3B30]/10 px-2.5 py-1 text-[11px] font-semibold text-[#FF3B30] transition hover:bg-[#FF3B30]/18"
+                    >
+                      <Trash2 className="h-3 w-3" />
+                      <span>Clear</span>
+                    </button>
+                  )}
                 </div>
 
-                {config.tattoo !== 'none' && (
-                  <div className="flex items-center gap-3">
-                    <span className="text-[11px] font-semibold uppercase tracking-wider text-[#86868B]">
-                      Ink
-                    </span>
-                    <SwatchRow
-                      swatches={TATTOO_SWATCHES}
-                      selected={config.tattooColor}
-                      onSelect={(tattooColor) => onChangeConfig({ tattooColor })}
-                      allowCustom
-                    />
+                {/* Row 2: Active Stamp Placement Controls + Layer Pills (or Drag Hint when empty) */}
+                {selectedStamp ? (
+                  <div className="space-y-1.5">
+                    <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5">
+                      {/* Ink swatches for selected stamp */}
+                      <div className="flex items-center gap-2">
+                        <span className="shrink-0 text-[11px] font-semibold uppercase tracking-wider text-[#86868B]">
+                          Ink
+                        </span>
+                        <SwatchRow
+                          swatches={TATTOO_SWATCHES}
+                          selected={selectedStamp.color}
+                          onSelect={(color) => {
+                            onUpdateTattoo(selectedStamp.id, { color })
+                            onChangeConfig({ tattooColor: color })
+                          }}
+                          allowCustom
+                        />
+                      </div>
+
+                      {/* Size slider */}
+                      <div className="flex w-28 shrink-0 items-center gap-1.5">
+                        <span className="shrink-0 text-[10px] font-semibold uppercase tracking-wider text-[#86868B]">
+                          Size
+                        </span>
+                        <input
+                          type="range"
+                          min={0.4}
+                          max={1.8}
+                          step={0.05}
+                          value={selectedStamp.size}
+                          onChange={(e) =>
+                            onUpdateTattoo(selectedStamp.id, { size: parseFloat(e.target.value) })
+                          }
+                          className="w-full"
+                        />
+                      </div>
+
+                      {/* Rotation slider */}
+                      <div className="flex w-28 shrink-0 items-center gap-1.5">
+                        <span className="shrink-0 text-[10px] font-semibold uppercase tracking-wider text-[#86868B]">
+                          Tilt
+                        </span>
+                        <input
+                          type="range"
+                          min={-180}
+                          max={180}
+                          step={5}
+                          value={selectedStamp.rotation}
+                          onChange={(e) =>
+                            onUpdateTattoo(selectedStamp.id, {
+                              rotation: parseFloat(e.target.value),
+                            })
+                          }
+                          className="w-full"
+                        />
+                      </div>
+
+                      {/* Mirror L/R toggle */}
+                      <button
+                        onClick={() =>
+                          onUpdateTattoo(selectedStamp.id, { mirrored: !selectedStamp.mirrored })
+                        }
+                        title="Mirror tattoo symmetrically on left & right"
+                        className={`flex shrink-0 items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold transition ${
+                          selectedStamp.mirrored
+                            ? 'bg-[#007AFF]/12 text-[#007AFF] ring-1.5 ring-[#007AFF]'
+                            : 'bg-[#F2F2F7] text-[#6E6E73] hover:bg-[#E5E5EA]'
+                        }`}
+                      >
+                        <FlipHorizontal2 className="h-3 w-3" />
+                        <span>Mirror</span>
+                      </button>
+
+                      {/* Active placed stamp chips (when multiple stamps exist, switch or delete cleanly) */}
+                      <div className="ml-auto flex items-center gap-1">
+                        {config.tattoos.map((st) => {
+                          const meta = UNIVERSAL_TATTOO_META.find((m) => m.kind === st.kind)
+                          const isSel = st.id === selectedStamp.id
+                          return (
+                            <div
+                              key={st.id}
+                              className={`flex items-center gap-1 rounded-full py-0.5 pl-2 pr-1 text-[11px] font-medium transition ${
+                                isSel
+                                  ? 'bg-[#1D1D1F] text-white'
+                                  : 'bg-[#F2F2F7] text-[#3A3A3C] hover:bg-[#E5E5EA]'
+                              }`}
+                            >
+                              <button onClick={() => onSelectTattoo(st.id)} className="leading-none">
+                                {meta?.icon ?? '✦'}
+                              </button>
+                              <button
+                                onClick={() => onRemoveTattoo(st.id)}
+                                title="Remove stamp"
+                                className="rounded-full p-0.5 opacity-70 hover:opacity-100"
+                              >
+                                <X className="h-2.5 w-2.5" />
+                              </button>
+                            </div>
+                          )
+                        })}
+                      </div>
+                    </div>
+
+                    <div className="flex items-center justify-center gap-1.5 text-[11px] text-[#007AFF]">
+                      <Hand className="h-3 w-3" />
+                      <span>Drag directly on the 3D face to glide & place anywhere on the skin</span>
+                    </div>
                   </div>
+                ) : (
+                  <p className="py-1 text-center text-[11px] text-[#86868B]">
+                    Tap any universal tattoo above to place it, then drag it right across the 3D face.
+                  </p>
                 )}
               </div>
             )}
 
-            {category === 'eyewear' && (
+            {activeCategory === 'eyewear' && (
               <div className="space-y-2">
                 <div className="no-scrollbar flex items-center gap-2 overflow-x-auto px-0.5 py-1">
                   {(
@@ -350,7 +519,7 @@ export function CustomizerPanel({
               </div>
             )}
 
-            {category === 'headwear' && (
+            {activeCategory === 'headwear' && (
               <div className="space-y-2">
                 <div className="no-scrollbar flex items-center gap-2 overflow-x-auto px-0.5 py-1">
                   {(
@@ -388,7 +557,7 @@ export function CustomizerPanel({
               </div>
             )}
 
-            {category === 'jewelry' && (
+            {activeCategory === 'jewelry' && (
               <div className="no-scrollbar flex items-center gap-2 overflow-x-auto px-0.5 py-1.5">
                 {(
                   [
@@ -412,7 +581,7 @@ export function CustomizerPanel({
               </div>
             )}
 
-            {category === 'face' && (
+            {activeCategory === 'face' && (
               <div
                 className={`grid grid-cols-2 gap-x-5 gap-y-1.5 sm:grid-cols-4 ${
                   isLive ? 'pointer-events-none opacity-45' : ''
@@ -455,7 +624,7 @@ export function CustomizerPanel({
               </div>
             )}
 
-            {category === 'studio' && (
+            {activeCategory === 'studio' && (
               <div className="space-y-1.5">
                 <div className="flex items-center gap-3">
                   <span className="w-11 shrink-0 text-[11px] font-semibold uppercase tracking-wider text-[#86868B]">
@@ -469,7 +638,6 @@ export function CustomizerPanel({
                   />
                 </div>
 
-                {/* 5 Sharply Differentiated Lighting Moods + Anime FX toggle */}
                 <div className="no-scrollbar flex items-center gap-1.5 overflow-x-auto px-0.5 py-1">
                   <span className="mr-1 shrink-0 text-[11px] font-semibold uppercase tracking-wider text-[#86868B]">
                     Light

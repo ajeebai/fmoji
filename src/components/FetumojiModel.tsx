@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useRef } from 'react'
-import { useFrame } from '@react-three/fiber'
+import { useCallback, useEffect, useMemo, useRef } from 'react'
+import { ThreeEvent, useFrame } from '@react-three/fiber'
 import { useGLTF, useTexture } from '@react-three/drei'
 import * as THREE from 'three'
 import {
@@ -19,7 +19,12 @@ import {
   createMarblePearlTextures,
   deriveSkinMicroMapsFromNormal,
 } from '../utils/proceduralTextures'
-import { createFaceArtMaps, renderFaceArt } from '../utils/faceArtCanvas'
+import {
+  createFaceArtMaps,
+  localPointToSurfaceUV,
+  renderMakeupArt,
+  renderTattooAtlas,
+} from '../utils/faceArtCanvas'
 import { AnimeFxProps } from './AnimeFxProps'
 
 interface FetumojiModelProps {
@@ -32,11 +37,32 @@ interface FetumojiModelProps {
   isLive: boolean
   liveShapesRef: React.MutableRefObject<BlendshapeMap>
   liveHeadRef: React.MutableRefObject<HeadTransform>
+  selectedTattooId: string | null
+  isTattooTab: boolean
+  onSelectTattoo: (id: string | null) => void
+  onMoveTattoo: (id: string, u: number, v: number) => void
+  onDraggingTattooChange: (dragging: boolean) => void
+  suppressGizmoRef: React.MutableRefObject<boolean>
 }
 
 interface Spring1D {
   val: number
   vel: number
+}
+
+interface TattooDragState {
+  active: boolean
+  id: string
+  mirroredGrab: boolean
+  targetU: number
+  targetV: number
+  curU: number
+  curV: number
+  velU: number
+  velV: number
+  offsetU: number
+  offsetV: number
+  coasting: boolean
 }
 
 function stepSpring(s: Spring1D, target: number, stiffness: number, damping: number, dt: number): number {
@@ -86,6 +112,12 @@ export function FetumojiModel({
   isLive,
   liveShapesRef,
   liveHeadRef,
+  selectedTattooId,
+  isTattooTab,
+  onSelectTattoo,
+  onMoveTattoo,
+  onDraggingTattooChange,
+  suppressGizmoRef,
 }: FetumojiModelProps) {
   const { scene: headScene } = useGLTF('/models/fetumoji_head.glb', '/draco/')
   const { scene: accScene } = useGLTF('/models/fetumoji_accessories.glb', '/draco/')
@@ -95,14 +127,26 @@ export function FetumojiModel({
   const blinkTimerRef = useRef(3.2)
   const blinkAmountRef = useRef(0)
 
-  // Real-time 1024×1024 Face Makeup + Lip Gloss + Face Tattoo canvases (basis-space conformal!)
+  // Real-time 1024×1024 Face Makeup + Lip Gloss + Universal Cylindrical Draggable Tattoo canvases!
   const faceArtMaps = useMemo(() => createFaceArtMaps(), [])
   useEffect(() => {
     return () => {
       faceArtMaps.colorTex.dispose()
       faceArtMaps.finishTex.dispose()
+      faceArtMaps.tattooTex.dispose()
     }
   }, [faceArtMaps])
+
+  // Tactile frictional tattoo drag state (runs inside useFrame for 60fps silk-gliding!)
+  const dragRef = useRef<TattooDragState | null>(null)
+  const hoveredTattooIdRef = useRef<string | null>(null)
+  const tattoosRef = useRef(config.tattoos)
+  tattoosRef.current = config.tattoos
+  const selectedIdRef = useRef(selectedTattooId)
+  selectedIdRef.current = selectedTattooId
+  const isTattooTabRef = useRef(isTattooTab)
+  isTattooTabRef.current = isTattooTab
+  const lastGizmoSuppressedRef = useRef(false)
 
   // Derive realistic micro-roughness & micro-specular maps directly from `/textures/micro_normal.jpg`!
   const skinMicroMaps = useMemo(() => {
@@ -144,7 +188,7 @@ export function FetumojiModel({
     }
   }, [accTextures])
 
-  // Persistent GPU uniforms for zero-recompile SSS, micro-roughness mix, lash crease & Face Art!
+  // Persistent GPU uniforms for zero-recompile SSS, micro-roughness mix, Makeup, & Cylindrical Tattoos!
   const skinShaderUniforms = useRef({
     uSssStrength: { value: config.sssStrength },
     uSssTint: { value: new THREE.Color('#ff6b8b') },
@@ -152,6 +196,7 @@ export function FetumojiModel({
     uMicroMix: { value: config.skinNormalScale },
     uFaceArtMap: { value: faceArtMaps.colorTex },
     uFaceFinishMap: { value: faceArtMaps.finishTex },
+    uTattooMap: { value: faceArtMaps.tattooTex },
   })
 
   // Crisp 2nd-order damped spring states (pop into pose on change, then settle 100% still!)
@@ -186,23 +231,179 @@ export function FetumojiModel({
     }
   }, [skinNormalMap, skinMicroMaps, config.skinNormalSize])
 
-  // Re-paint Makeup + Wet Lip Gloss + Face Tattoo atlas whenever any beauty/tattoo setting changes!
+  // Repaint Makeup + Wet Lip Gloss atlas when makeup settings change
   useEffect(() => {
-    renderFaceArt(faceArtMaps, {
+    renderMakeupArt(faceArtMaps, {
       makeup: config.makeup,
       makeupColor: config.makeupColor,
       lipGloss: config.lipGloss,
-      tattoo: config.tattoo,
-      tattooColor: config.tattooColor,
     })
-  }, [
-    faceArtMaps,
-    config.makeup,
-    config.makeupColor,
-    config.lipGloss,
-    config.tattoo,
-    config.tattooColor,
-  ])
+  }, [faceArtMaps, config.makeup, config.makeupColor, config.lipGloss])
+
+  // Repaint Draggable Universal Tattoos atlas when tattoos or active selection change
+  useEffect(() => {
+    const drag = dragRef.current
+    renderTattooAtlas(faceArtMaps, config.tattoos, {
+      activeId: selectedTattooId,
+      hoveredId: hoveredTattooIdRef.current,
+      showGizmo: !suppressGizmoRef.current && (isTattooTab || Boolean(hoveredTattooIdRef.current)),
+      dragOverride: drag && (drag.active || drag.coasting) ? { id: drag.id, u: drag.curU, v: drag.curV } : null,
+    })
+  }, [faceArtMaps, config.tattoos, selectedTattooId, isTattooTab, suppressGizmoRef])
+
+  // Global pointer-up listener guarantees OrbitControls ALWAYS resumes & final frictional spot commits!
+  useEffect(() => {
+    const onGlobalUp = () => {
+      const drag = dragRef.current
+      if (!drag || !drag.active) return
+      drag.active = false
+      drag.coasting = true
+      document.body.style.cursor = 'auto'
+      onDraggingTattooChange(false)
+      onMoveTattoo(drag.id, drag.targetU, drag.targetV)
+    }
+    window.addEventListener('pointerup', onGlobalUp)
+    window.addEventListener('pointercancel', onGlobalUp)
+    return () => {
+      window.removeEventListener('pointerup', onGlobalUp)
+      window.removeEventListener('pointercancel', onGlobalUp)
+      document.body.style.cursor = 'auto'
+    }
+  }, [onDraggingTattooChange, onMoveTattoo])
+
+  // Helper: find closest placed tattoo in surface UV space (handles mirrored twins seamlessly!)
+  const findHitTattoo = useCallback((u: number, v: number) => {
+    let best: { id: string; mirroredGrab: boolean; dist: number; u: number; v: number } | null = null
+    for (const s of tattoosRef.current) {
+      const hitRadius = 0.068 + s.size * 0.036
+      const d1 = Math.hypot(u - s.u, v - s.v)
+      if (d1 < hitRadius && (!best || d1 < best.dist)) {
+        best = { id: s.id, mirroredGrab: false, dist: d1, u: s.u, v: s.v }
+      }
+      if (s.mirrored && Math.abs(s.u - 0.5) > 0.025) {
+        const mu = 1 - s.u
+        const d2 = Math.hypot(u - mu, v - s.v)
+        if (d2 < hitRadius && (!best || d2 < best.dist)) {
+          best = { id: s.id, mirroredGrab: true, dist: d2, u: mu, v: s.v }
+        }
+      }
+    }
+    return best
+  }, [])
+
+  const getLocalSurfaceUV = useCallback((worldPoint: THREE.Vector3) => {
+    if (!headGroupRef.current) return null
+    const localPt = headGroupRef.current.worldToLocal(worldPoint.clone())
+    if (localPt.z < -0.05) return null
+    return localPointToSurfaceUV(localPt)
+  }, [])
+
+  const handleHeadPointerDown = useCallback(
+    (e: ThreeEvent<PointerEvent>) => {
+      if (tattoosRef.current.length === 0) return
+      const surf = getLocalSurfaceUV(e.point)
+      if (!surf) return
+
+      let hit = findHitTattoo(surf.u, surf.v)
+      // When inside the Tattoos tab, tapping anywhere on the face smoothly grabs & glides the selected tattoo there!
+      if (!hit && isTattooTabRef.current) {
+        const active =
+          tattoosRef.current.find((t) => t.id === selectedIdRef.current) ??
+          tattoosRef.current[tattoosRef.current.length - 1]
+        if (active) {
+          hit = { id: active.id, mirroredGrab: false, dist: 0, u: active.u, v: active.v }
+          e.stopPropagation()
+          onSelectTattoo(active.id)
+          onDraggingTattooChange(true)
+          document.body.style.cursor = 'grabbing'
+          dragRef.current = {
+            active: true,
+            id: active.id,
+            mirroredGrab: false,
+            targetU: surf.u,
+            targetV: surf.v,
+            curU: active.u,
+            curV: active.v,
+            velU: 0,
+            velV: 0,
+            offsetU: 0,
+            offsetV: 0,
+            coasting: false,
+          }
+          return
+        }
+      }
+
+      if (!hit) return
+      const stamp = tattoosRef.current.find((t) => t.id === hit!.id)
+      if (!stamp) return
+
+      e.stopPropagation()
+      onSelectTattoo(stamp.id)
+      onDraggingTattooChange(true)
+      document.body.style.cursor = 'grabbing'
+      dragRef.current = {
+        active: true,
+        id: stamp.id,
+        mirroredGrab: hit.mirroredGrab,
+        targetU: stamp.u,
+        targetV: stamp.v,
+        curU: stamp.u,
+        curV: stamp.v,
+        velU: 0,
+        velV: 0,
+        offsetU: hit.u - surf.u,
+        offsetV: hit.v - surf.v,
+        coasting: false,
+      }
+    },
+    [findHitTattoo, getLocalSurfaceUV, onDraggingTattooChange, onSelectTattoo]
+  )
+
+  const handleHeadPointerMove = useCallback(
+    (e: ThreeEvent<PointerEvent>) => {
+      if (tattoosRef.current.length === 0) return
+      const surf = getLocalSurfaceUV(e.point)
+      if (!surf) return
+
+      const drag = dragRef.current
+      if (drag && drag.active) {
+        e.stopPropagation()
+        const rawU = THREE.MathUtils.clamp(surf.u + drag.offsetU, 0.08, 0.92)
+        const rawV = THREE.MathUtils.clamp(surf.v + drag.offsetV, 0.08, 0.9)
+        drag.targetU = drag.mirroredGrab ? 1 - rawU : rawU
+        drag.targetV = rawV
+        return
+      }
+
+      const hit = findHitTattoo(surf.u, surf.v)
+      const nextHover = hit?.id ?? null
+      if (nextHover !== hoveredTattooIdRef.current) {
+        hoveredTattooIdRef.current = nextHover
+        renderTattooAtlas(faceArtMaps, tattoosRef.current, {
+          activeId: selectedIdRef.current,
+          hoveredId: nextHover,
+          showGizmo: !suppressGizmoRef.current && (isTattooTabRef.current || Boolean(nextHover)),
+        })
+      }
+      document.body.style.cursor = nextHover || isTattooTabRef.current ? 'grab' : 'auto'
+    },
+    [faceArtMaps, findHitTattoo, getLocalSurfaceUV, suppressGizmoRef]
+  )
+
+  const handleHeadPointerOut = useCallback(() => {
+    if (!dragRef.current?.active) {
+      document.body.style.cursor = 'auto'
+    }
+    if (hoveredTattooIdRef.current !== null) {
+      hoveredTattooIdRef.current = null
+      renderTattooAtlas(faceArtMaps, tattoosRef.current, {
+        activeId: selectedIdRef.current,
+        hoveredId: null,
+        showGizmo: !suppressGizmoRef.current && isTattooTabRef.current,
+      })
+    }
+  }, [faceArtMaps, suppressGizmoRef])
 
   // Update backlit SSS tint & micro-roughness blend strength
   useEffect(() => {
@@ -269,16 +470,15 @@ export function FetumojiModel({
         phys.normalMap = skinNormalMap
         phys.normalScale = new THREE.Vector2(0.11, 0.11)
         if (skinMicroMaps) {
-          // Real micro-roughness & micro-specular sparkles derived directly from micro_normal.jpg!
           phys.roughnessMap = skinMicroMaps.roughnessMap
           phys.specularIntensityMap = skinMicroMaps.specularMap
           phys.specularIntensity = 1.2
         }
         phys.envMapIntensity = 0.95
 
-        // Inject real-time `_lookdev` + Basis-Space Makeup / Face Tattoo / Glossy Lip / Pink-Ear SSS shader!
+        // Inject real-time `_lookdev` + Makeup + Seamless Cylindrical Surface Tattoos + Pink-Ear SSS shader!
         if (hasLookDevAttr) {
-          phys.customProgramCacheKey = () => 'fetumoji-skin-editorial-v10'
+          phys.customProgramCacheKey = () => 'fetumoji-skin-editorial-v12'
           phys.onBeforeCompile = (shader) => {
             shader.uniforms.uSssStrength = skinShaderUniforms.current.uSssStrength
             shader.uniforms.uSssTint = skinShaderUniforms.current.uSssTint
@@ -286,6 +486,7 @@ export function FetumojiModel({
             shader.uniforms.uMicroMix = skinShaderUniforms.current.uMicroMix
             shader.uniforms.uFaceArtMap = skinShaderUniforms.current.uFaceArtMap
             shader.uniforms.uFaceFinishMap = skinShaderUniforms.current.uFaceFinishMap
+            shader.uniforms.uTattooMap = skinShaderUniforms.current.uTattooMap
 
             shader.vertexShader = shader.vertexShader
               .replace(
@@ -325,6 +526,7 @@ export function FetumojiModel({
                 uniform float uMicroMix;
                 uniform sampler2D uFaceArtMap;
                 uniform sampler2D uFaceFinishMap;
+                uniform sampler2D uTattooMap;
                 varying vec3 vLookDev;
                 varying vec3 vBasisPos;
                 varying vec3 vWorldPosSss;
@@ -333,20 +535,34 @@ export function FetumojiModel({
               .replace(
                 '#include <color_fragment>',
                 `#include <color_fragment>
-                // Conformal basis-space Makeup & Face Tattoo projection (stretches naturally with morphs!)
-                vec2 fUv = vec2( clamp( vBasisPos.x / 1.50 + 0.5, 0.0, 1.0 ), clamp( ( vBasisPos.y + 0.92 ) / 1.50, 0.0, 1.0 ) );
-                float fFront = smoothstep( 0.18, 0.40, vBasisPos.z );
+                // 1) Conformal front-face Makeup & Wet Lip Gloss (strictly bounded so ZERO edge clamping ever smears!)
+                vec2 fUvRaw = vec2( vBasisPos.x / 1.50 + 0.5, ( vBasisPos.y + 0.92 ) / 1.50 );
+                float fInBounds =
+                  smoothstep( 0.015, 0.045, fUvRaw.x ) * smoothstep( 0.985, 0.955, fUvRaw.x ) *
+                  smoothstep( 0.015, 0.045, fUvRaw.y ) * smoothstep( 0.985, 0.955, fUvRaw.y ) *
+                  smoothstep( 0.18, 0.40, vBasisPos.z );
+                vec2 fUv = clamp( fUvRaw, 0.0, 1.0 );
                 vec4 fArt = texture2D( uFaceArtMap, fUv );
-                vec2 fFin = texture2D( uFaceFinishMap, fUv ).rg * fFront;
-                diffuseColor.rgb = mix( diffuseColor.rgb, fArt.rgb, fArt.a * fFront );
-                // Velvety lash-line crease depth around sockets & closed eyelids
+                vec2 fFin = texture2D( uFaceFinishMap, fUv ).rg * fInBounds;
+                diffuseColor.rgb = mix( diffuseColor.rgb, fArt.rgb, fArt.a * fInBounds );
+
+                // 2) Seamless cylindrical basis-space Universal Draggable Tattoos (wraps nose, cheeks, temples, brow & chin!)
+                float tTheta = atan( vBasisPos.x, max( 0.02, vBasisPos.z ) );
+                vec2 tUvRaw = vec2( tTheta / 2.50 + 0.5, ( vBasisPos.y + 0.92 ) / 1.84 );
+                float tInBounds =
+                  smoothstep( 0.015, 0.045, tUvRaw.x ) * smoothstep( 0.985, 0.955, tUvRaw.x ) *
+                  smoothstep( 0.015, 0.045, tUvRaw.y ) * smoothstep( 0.985, 0.955, tUvRaw.y ) *
+                  smoothstep( -0.08, 0.14, vBasisPos.z );
+                vec4 tArt = texture2D( uTattooMap, clamp( tUvRaw, 0.0, 1.0 ) );
+                diffuseColor.rgb = mix( diffuseColor.rgb, tArt.rgb, tArt.a * tInBounds );
+
+                // 3) Velvety lash-line crease depth around sockets & closed eyelids
                 float lashDim = 1.0 - vLookDev.b * (0.14 + uLashCreaseBoost * 0.36);
                 diffuseColor.rgb *= vec3( lashDim, lashDim * 0.96, lashDim * 0.98 );`
               )
               .replace(
                 '#include <roughnessmap_fragment>',
                 `#include <roughnessmap_fragment>
-                // Blend micro-roughness texture relief with anatomical gloss diversity + wet editorial lips!
                 roughnessFactor = mix( roughness, roughnessFactor, clamp( uMicroMix * 1.35, 0.15, 1.0 ) );
                 roughnessFactor = clamp( roughnessFactor * mix( 0.68, 1.26, vLookDev.g ), 0.05, 0.98 );
                 roughnessFactor = mix( roughnessFactor, 0.07, fFin.r * 0.92 );`
@@ -363,12 +579,10 @@ export function FetumojiModel({
                   vec3 keyDir = normalize( vec3( 0.45, 0.65, 0.85 ) );
                   float backScatter = pow( clamp( dot( V, -backDir + N * 0.45 ), 0.0, 1.0 ), 2.1 );
                   float wrapFront = clamp( ( dot( N, keyDir ) + 0.55 ) / 1.55, 0.0, 1.0 );
-                  // Rich editorial warm rose-pink backlit SSS on thin ear tips, crests & nose wings!
                   vec3 earRose = vec3( 1.0, 0.28, 0.44 );
                   vec3 sssCol = mix( uSssTint, earRose, clamp( thickness * 1.15, 0.0, 1.0 ) );
                   float sssGlow = thickness * uSssStrength * ( 0.42 * fresnel + 0.58 * backScatter + 0.16 * wrapFront );
                   reflectedLight.directDiffuse += mix( diffuseColor.rgb, vec3( 1.0 ), 0.35 ) * sssCol * sssGlow;
-                  // Shimmering editorial highlight/eyeshadow pearl sheen!
                   reflectedLight.directSpecular += vec3( 1.0, 0.96, 0.98 ) * fFin.g * ( 0.16 + 0.36 * fresnel );
                 }`
               )
@@ -384,18 +598,16 @@ export function FetumojiModel({
         phys.clearcoatRoughness = 0.004
         phys.envMapIntensity = 0.92
       } else if (orig.name === 'MouthInterior') {
-        // Rich, unmistakable wet velvet dark-maroon mouth depth (never washed gray!)
-        phys.color.set('#380912')
-        phys.roughness = 0.42
+        phys.color.set('#2c070e')
+        phys.roughness = 0.48
         phys.metalness = 0.0
-        phys.clearcoat = 0.24
-        phys.clearcoatRoughness = 0.28
-        phys.envMapIntensity = 0.06
+        phys.clearcoat = 0.18
+        phys.clearcoatRoughness = 0.32
+        phys.envMapIntensity = 0.04
         phys.side = THREE.DoubleSide
       } else if (orig.name === 'MouthVoidMat') {
-        // Pure zero-specular abyssal throat depth behind gums & fangs
         phys.vertexColors = false
-        phys.color.set('#050102')
+        phys.color.set('#040102')
         phys.roughness = 0.98
         phys.metalness = 0.0
         phys.clearcoat = 0.0
@@ -403,13 +615,13 @@ export function FetumojiModel({
         phys.side = THREE.DoubleSide
       } else if (orig.name === 'TongueMat') {
         phys.color.set('#f5597b')
-        phys.roughness = 0.2
-        phys.clearcoat = 0.94
-        phys.clearcoatRoughness = 0.09
+        phys.roughness = 0.22
+        phys.clearcoat = 0.92
+        phys.clearcoatRoughness = 0.1
         phys.sheen = 0.4
         phys.sheenColor = new THREE.Color('#ffacc0')
         phys.bumpMap = tongueBump
-        phys.bumpScale = 0.0036
+        phys.bumpScale = 0.0034
       } else if (orig.name === 'TeethMat') {
         phys.color.set('#fcfaf7')
         phys.roughness = 0.09
@@ -418,9 +630,9 @@ export function FetumojiModel({
         phys.envMapIntensity = 0.92
       } else if (orig.name === 'GumMat') {
         phys.color.set('#9e2b44')
-        phys.roughness = 0.24
-        phys.clearcoat = 0.78
-        phys.clearcoatRoughness = 0.14
+        phys.roughness = 0.26
+        phys.clearcoat = 0.72
+        phys.clearcoatRoughness = 0.16
       }
 
       materials[key] = phys
@@ -479,7 +691,7 @@ export function FetumojiModel({
               let w = 0
               for (const side of [-1, 1]) {
                 const dx = (px - side * 0.41) / 0.27
-                const dy = (py - -0.40) / 0.145
+                const dy = (py - -0.4) / 0.145
                 const dz = (pz - 0.79) / 0.32
                 const d2 = dx * dx + dy * dy + dz * dz
                 if (d2 < 3.8) {
@@ -504,7 +716,6 @@ export function FetumojiModel({
     const danglers: THREE.Object3D[] = []
     const materials: Record<string, THREE.MeshPhysicalMaterial> = {}
 
-    // 1. Chunky interlocking woven wool knit for CrestBeanie!
     const beanieMat = new THREE.MeshPhysicalMaterial({
       name: 'AccBeanieMat',
       color: new THREE.Color('#007aff'),
@@ -521,7 +732,6 @@ export function FetumojiModel({
     })
     materials['AccBeanieMat'] = beanieMat
 
-    // 2. Swirling liquid mother-of-pearl agate inlay for Editorial Statement Discs!
     const marbleMat = new THREE.MeshPhysicalMaterial({
       name: 'AccMarbleInlay',
       color: new THREE.Color('#ffffff'),
@@ -539,7 +749,6 @@ export function FetumojiModel({
     })
     materials['AccMarbleInlay'] = marbleMat
 
-    // 3. Diagonal canvas/denim twill + topstitching for Streetwear Bucket Hat!
     const bucketMat = new THREE.MeshPhysicalMaterial({
       name: 'AccBucketMat',
       color: new THREE.Color('#3b5b8c'),
@@ -554,7 +763,6 @@ export function FetumojiModel({
     })
     materials['AccBucketMat'] = bucketMat
 
-    // 4. Faceted high-IOR iridescent crystal gems!
     const gemMat = new THREE.MeshPhysicalMaterial({
       name: 'AccCrystalGem',
       color: new THREE.Color('#ffffff'),
@@ -779,7 +987,6 @@ export function FetumojiModel({
       obj.visible = Boolean(visMap[name])
     }
 
-    // Dynamic uniquely-textured Eyewear finishes
     const frameMat = accRefs.materials['AccPrimaryMat']
     if (frameMat) {
       frameMat.color.set(config.eyewearColor)
@@ -795,7 +1002,6 @@ export function FetumojiModel({
         frameMat.metalness = 0.55
         frameMat.iridescence = 0.85
       } else if (config.eyewear === 'shades') {
-        // Glossy mottled tortoiseshell/acetate texture!
         frameMat.map = accTextures.acetate.map ?? null
         frameMat.roughnessMap = accTextures.acetate.roughnessMap ?? null
         frameMat.bumpMap = null
@@ -807,7 +1013,6 @@ export function FetumojiModel({
         frameMat.metalness = 0.14
         frameMat.iridescence = 0.0
       } else {
-        // Brushed titanium for Apple Round frames
         frameMat.map = null
         frameMat.bumpMap = accTextures.metal.bumpMap ?? null
         frameMat.roughnessMap = accTextures.metal.roughnessMap ?? null
@@ -882,9 +1087,60 @@ export function FetumojiModel({
     accTextures,
   ])
 
-  // Crisp spring-settled expression playback + earring pendulum physics (ZERO continuous bobbing!)
+  // Crisp spring-settled expression playback + frictional tattoo surface glide + earring pendulum physics!
   useFrame((_, delta) => {
     const dt = Math.min(delta, 0.035)
+
+    // Hide/restore tattoo gizmo cleanly right before & after PNG exports
+    if (suppressGizmoRef.current !== lastGizmoSuppressedRef.current) {
+      lastGizmoSuppressedRef.current = suppressGizmoRef.current
+      renderTattooAtlas(faceArtMaps, tattoosRef.current, {
+        activeId: selectedIdRef.current,
+        hoveredId: hoveredTattooIdRef.current,
+        showGizmo: !suppressGizmoRef.current && isTattooTabRef.current,
+      })
+    }
+
+    // 1. Tactile weighted friction physics while dragging/coasting a tattoo over the 3D skin!
+    const drag = dragRef.current
+    if (drag && (drag.active || drag.coasting)) {
+      // Viscous critically-damped surface friction (smooth glide with tactile resistance, zero jitter!)
+      const stiffness = 135
+      const damping = 23.5
+      const fU = (drag.targetU - drag.curU) * stiffness - drag.velU * damping
+      const fV = (drag.targetV - drag.curV) * stiffness - drag.velV * damping
+      drag.velU += fU * dt
+      drag.velV += fV * dt
+      const prevU = drag.curU
+      const prevV = drag.curV
+      drag.curU = THREE.MathUtils.clamp(drag.curU + drag.velU * dt, 0.08, 0.92)
+      drag.curV = THREE.MathUtils.clamp(drag.curV + drag.velV * dt, 0.08, 0.9)
+
+      const moved = Math.hypot(drag.curU - prevU, drag.curV - prevV)
+      if (moved > 0.00025 || drag.active) {
+        renderTattooAtlas(faceArtMaps, tattoosRef.current, {
+          activeId: drag.id,
+          hoveredId: drag.id,
+          showGizmo: !suppressGizmoRef.current,
+          dragOverride: { id: drag.id, u: drag.curU, v: drag.curV },
+        })
+      }
+
+      if (
+        drag.coasting &&
+        Math.hypot(drag.targetU - drag.curU, drag.targetV - drag.curV) < 0.0006 &&
+        Math.hypot(drag.velU, drag.velV) < 0.004
+      ) {
+        drag.coasting = false
+        dragRef.current = null
+        renderTattooAtlas(faceArtMaps, tattoosRef.current, {
+          activeId: selectedIdRef.current,
+          hoveredId: hoveredTattooIdRef.current,
+          showGizmo: !suppressGizmoRef.current && isTattooTabRef.current,
+        })
+      }
+    }
+
     const activeShapes = isLive ? liveShapesRef.current : manualShapes
 
     const closedSum =
@@ -1006,7 +1262,12 @@ export function FetumojiModel({
 
   return (
     <group ref={headGroupRef} position={[0, 0, 0]}>
-      <primitive object={headScene} />
+      <primitive
+        object={headScene}
+        onPointerDown={handleHeadPointerDown}
+        onPointerMove={handleHeadPointerMove}
+        onPointerOut={handleHeadPointerOut}
+      />
       <primitive object={accScene} />
       <AnimeFxProps
         fxType={fxType}

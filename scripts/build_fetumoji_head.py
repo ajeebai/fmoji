@@ -216,7 +216,7 @@ head_bm.normal_update()
 chin_underside_idx = {v.index for v in smooth_zone}
 
 # =========================================================
-# 3. EXACT TOPOLOGICAL BFS FOR INNER MOUTH CAVITY
+# 3. EXACT TOPOLOGICAL BFS FOR INNER MOUTH CAVITY (SMOOTH SEAMLESS CORNER COVERAGE!)
 # =========================================================
 throat_candidates = [
     v for v in head_bm.verts
@@ -235,9 +235,10 @@ while q_bfs:
         if ov.index in inner_mouth_verts:
             continue
         p = ov.co
-        if abs(p.x) > 0.285 or p.z < 15.32 or p.z > 15.90 or p.y < -1.585:
+        # Stay strictly inside the oral cavity (never leak onto outer chin or cheeks!)
+        if abs(p.x) > 0.275 or p.z < 15.36 or p.z > 15.88 or p.y < -1.578:
             continue
-        if p.y < -1.46 and ov.normal.y < -0.40:
+        if p.y < -1.45 and ov.normal.y < -0.35:
             continue
         inner_mouth_verts.add(ov.index)
         q_bfs.append(ov)
@@ -381,43 +382,222 @@ bm.free()
 bpy.data.objects.remove(src_obj, do_unlink=True)
 
 # =========================================================
-# 6. POLISH ORIGINAL TEETH (SCULPTED INCISOR DIVISIONS), GUMS & TONGUE
+# 6. HIGH-CRAFT SCULPTED APPLE ANIMOJI HORSESHOE TEETH (WITH CUTE FANGS),
+#    CONFORMAL CONTINUOUS GUMS, SEALED ORAL CAVITY & ZERO-CLIP TONGUE!
 # =========================================================
-bpy.context.view_layer.objects.active = teeth_upper_obj
-teeth_upper_obj.select_set(True)
-sub_tu = teeth_upper_obj.modifiers.new("TeethSub", 'SUBSURF')
-sub_tu.levels = 1
-sub_tu.render_levels = 1
-bpy.ops.object.modifier_apply(modifier=sub_tu.name)
+# Discard blocky low-poly FBX teeth strips and sculpt smooth, full-width curved horseshoe
+# dental arches that fit seamlessly into the mouth corners with ZERO floating gaps or tongue clipping!
+bpy.data.objects.remove(teeth_upper_obj, do_unlink=True)
+bpy.data.objects.remove(teeth_lower_obj, do_unlink=True)
 
-for v in teeth_upper_obj.data.vertices:
-    ax = abs(v.co.x)
-    if ax < 0.142 and v.co.y < -1.43:
-        groove = (
-            math.exp(-((v.co.x) / 0.011) ** 2) +
-            math.exp(-((ax - 0.068) / 0.011) ** 2) +
-            0.85 * math.exp(-((ax - 0.132) / 0.011) ** 2)
-        )
-        v.co.y += 0.0085 * groove
-        if v.co.z < 15.635:
-            t_edge = max(0.0, (15.635 - v.co.z) / 0.025)
-            v.co.z += 0.007 * groove * t_edge
-teeth_upper_obj.data.update()
+def smoothstep(edge0, edge1, x):
+    t = max(0.0, min(1.0, (x - edge0) / (edge1 - edge0)))
+    return t * t * (3.0 - 2.0 * t)
 
-def create_gum_arch(name, z_center, y_front, width_x, height_z, arch_depth=0.145):
-    bpy.ops.mesh.primitive_uv_sphere_add(segments=36, ring_count=18, radius=1.0, location=(0, 0, 0))
-    gum = bpy.context.active_object
-    gum.name = name
-    for v in gum.data.vertices:
-        sx, sy, sz = v.co.x, v.co.y, v.co.z
-        x = sx * width_x
-        arch_y = arch_depth * (sx * sx)
-        y = y_front + 0.062 + sy * 0.064 + arch_y
-        z = z_center + sz * height_z
-        v.co = Vector((x, y, z))
-    gum.data.update()
-    for p in gum.data.polygons:
+def create_horseshoe_teeth(name, is_upper=True):
+    """
+    Sculpts a continuous, smoothly rounded horseshoe dental arch curving all the way back
+    behind the mouth corners so no detached fence edges or side openings ever appear!
+    Upper arch includes subtle pillowy incisors + cute sculpted vampire fangs + rounded premolars.
+    Lower arch sits neatly tucked inside the upper arch & well forward of the tongue.
+    """
+    bm_t = bmesh.new()
+    n_u = 84   # smooth high-res dental arch perimeter
+    n_v = 12   # vertical root-to-tip profile
+    # Cross-section loop around labial (front), incisal tip, and lingual (back) surfaces (closed smooth tube!)
+    n_ring = 14
+
+    if is_upper:
+        half_w = 0.258
+        y_front = -1.472
+        arch_depth = 0.275
+        z_root = 15.792
+        base_len = 0.140
+        thick_half = 0.022
+    else:
+        # Compact lower arch tucked cleanly inside the plush chibi chin (ZERO chin poke-through on jawOpen!)
+        half_w = 0.205
+        y_front = -1.448
+        arch_depth = 0.220
+        z_root = 15.512
+        base_len = 0.072
+        thick_half = 0.016
+
+    rings = []
+    for iu in range(n_u):
+        u = -1.0 + 2.0 * (iu / (n_u - 1))  # -1 right molar .. 0 center .. +1 left molar
+        au = abs(u)
+        # Smooth natural U-shaped dental arch parabola + gentle curvature normal
+        ang = u * math.pi * 0.48
+        x_c = math.sin(ang) * half_w
+        y_c = y_front + (1.0 - math.cos(ang)) * arch_depth
+        # Outward labial normal along the horseshoe arch
+        nx = math.sin(ang)
+        ny = -math.cos(ang)
+
+        # Individual smooth sculpted tooth crowns (soft interdental valleys + cute upper vampire fangs!)
+        if is_upper:
+            # 4 smooth incisors at |u| in [0..0.34], iconic cute fangs at |u|=0.43, premolars/molars 0.54..1.0
+            fang = math.exp(-((au - 0.43) / 0.058) ** 2)
+            # Soft rounded tooth-boundary scallops (between central/lateral/fang/premolars)
+            seam_c = math.exp(-((u) / 0.024) ** 2)
+            seam_1 = math.exp(-((au - 0.175) / 0.022) ** 2)
+            seam_2 = math.exp(-((au - 0.335) / 0.022) ** 2)
+            seam_3 = math.exp(-((au - 0.535) / 0.024) ** 2)
+            seam_4 = math.exp(-((au - 0.720) / 0.026) ** 2)
+            groove = min(1.0, seam_c + seam_1 + seam_2 + seam_3 + seam_4)
+
+            # Slight taper toward back molars so they tuck naturally inside the cheeks
+            rear_taper = 1.0 - 0.24 * (au ** 2.4)
+            tooth_len = base_len * rear_taper + 0.058 * fang - 0.014 * groove * (1.0 - 0.65 * fang)
+            # Subtle labial plumpness on each individual tooth crown (softer on seams)
+            crown_bulge = 0.0085 * (1.0 - 0.85 * groove) + 0.006 * fang
+        else:
+            seam_c = math.exp(-((u) / 0.024) ** 2)
+            seam_1 = math.exp(-((au - 0.165) / 0.022) ** 2)
+            seam_2 = math.exp(-((au - 0.330) / 0.022) ** 2)
+            seam_3 = math.exp(-((au - 0.520) / 0.024) ** 2)
+            seam_4 = math.exp(-((au - 0.720) / 0.026) ** 2)
+            groove = min(1.0, seam_c + seam_1 + seam_2 + seam_3 + seam_4)
+
+            rear_taper = 1.0 - 0.20 * (au ** 2.2)
+            tooth_len = base_len * rear_taper - 0.010 * groove
+            crown_bulge = 0.0065 * (1.0 - 0.85 * groove)
+
+        ring = []
+        for ir in range(n_ring):
+            # Parameter a goes cleanly around the smooth rounded cross-section:
+            # 0 = top/root back, pi/2 = front labial belly, pi = biting edge tip, 3pi/2 = lingual back
+            a = (ir / n_ring) * math.pi * 2.0
+            ca = math.cos(a)
+            sa = math.sin(a)
+            # Map vertical fraction tv: 0 = deep inside gum root, 1 = smooth rounded biting tip!
+            tv = 0.5 * (1.0 - ca)  # 0 at a=0 (root), 1 at a=pi (biting tip)
+            # Soft rounded chisel taper toward biting tip (thinner & rounder at edge, fuller near gumline!)
+            tip_taper = math.sin(max(0.0, min(1.0, tv)) * math.pi * 0.85) ** 0.72
+            # Groove indentation strengthens along the visible crown and fades into the gum root
+            vis_w = smoothstep(0.15, 0.55, tv)
+            # Labial (sa > 0) gets individual tooth rounding + slight convex bow!
+            labial_off = sa * thick_half * (0.45 + 0.55 * tip_taper)
+            if sa > 0.0:
+                labial_off += crown_bulge * vis_w * sa - 0.006 * groove * vis_w * sa
+            else:
+                # Keep lingual (back) smooth and clean so it never pokes into the tongue!
+                labial_off *= 0.72
+
+            # Smooth vertical curve following the gentle smile arch (subtle upward lift toward corners!)
+            smile_curve = (0.018 * (au ** 1.8)) if is_upper else (0.012 * (au ** 1.8))
+            if is_upper:
+                # Cute fangs taper smoothly to a softly rounded apex near tv=1
+                z = z_root + smile_curve - tv * tooth_len
+            else:
+                z = z_root + smile_curve + tv * tooth_len
+
+            pt = Vector((x_c + nx * labial_off, y_c + ny * labial_off, z))
+            ring.append(bm_t.verts.new(pt))
+        rings.append(ring)
+
+    # Connect quad strips along the full horseshoe arch
+    for iu in range(n_u - 1):
+        for ir in range(n_ring):
+            ir1 = (ir + 1) % n_ring
+            bm_t.faces.new((rings[iu][ir], rings[iu+1][ir], rings[iu+1][ir1], rings[iu][ir1]))
+
+    # Cap both rear molar ends cleanly
+    for end_ring, rev in [(rings[0], True), (rings[-1], False)]:
+        c_end = sum((v.co for v in end_ring), Vector()) / len(end_ring)
+        vc = bm_t.verts.new(c_end)
+        for ir in range(n_ring):
+            ir1 = (ir + 1) % n_ring
+            if rev:
+                bm_t.faces.new((vc, end_ring[ir1], end_ring[ir]))
+            else:
+                bm_t.faces.new((vc, end_ring[ir], end_ring[ir1]))
+
+    # Gentle Laplacian polish for pearly, Apple-Animoji enamel smoothness!
+    for _ in range(2):
+        bmesh.ops.smooth_vert(bm_t, verts=list(bm_t.verts), factor=0.26, use_axis_x=True, use_axis_y=True, use_axis_z=True)
+    bmesh.ops.recalc_face_normals(bm_t, faces=bm_t.faces)
+
+    mesh_t = bpy.data.meshes.new(name)
+    bm_t.to_mesh(mesh_t)
+    bm_t.free()
+    for p in mesh_t.polygons:
         p.use_smooth = True
+    obj_t = bpy.data.objects.new(name, mesh_t)
+    bpy.context.scene.collection.objects.link(obj_t)
+    return obj_t
+
+teeth_upper_obj = create_horseshoe_teeth("TeethUpper", is_upper=True)
+teeth_lower_obj = create_horseshoe_teeth("TeethLower", is_upper=False)
+
+def create_gum_arch(name, is_upper=True):
+    """Sculpts a plush, continuous horseshoe gumline hugging the exact dental roots & tucking behind lips!"""
+    bm_g = bmesh.new()
+    n_u = 64
+    n_ring = 16
+    if is_upper:
+        half_w = 0.270
+        y_front = -1.466
+        arch_depth = 0.285
+        z_center = 15.778
+        rad_y = 0.052
+        rad_z = 0.058
+    else:
+        # Compact lower gumline staying 100% safely inside the lower jaw & chin!
+        half_w = 0.214
+        y_front = -1.442
+        arch_depth = 0.225
+        z_center = 15.520
+        rad_y = 0.036
+        rad_z = 0.034
+
+    rings = []
+    for iu in range(n_u):
+        u = -1.0 + 2.0 * (iu / (n_u - 1))
+        au = abs(u)
+        ang = u * math.pi * 0.50
+        x_c = math.sin(ang) * half_w
+        y_c = y_front + (1.0 - math.cos(ang)) * arch_depth
+        nx = math.sin(ang)
+        ny = -math.cos(ang)
+        smile_curve = (0.018 * (au ** 1.8)) if is_upper else (0.012 * (au ** 1.8))
+
+        ring = []
+        for ir in range(n_ring):
+            a = (ir / n_ring) * math.pi * 2.0
+            ca, sa = math.cos(a), math.sin(a)
+            off_n = ca * rad_y
+            # Keep lower gum compact on the lingual (tongue-facing) side so it NEVER touches the tongue!
+            if not is_upper and ca < 0.0:
+                off_n *= 0.62
+            z = z_center + smile_curve + sa * rad_z
+            ring.append(bm_g.verts.new(Vector((x_c + nx * off_n, y_c + ny * off_n, z))))
+        rings.append(ring)
+
+    for iu in range(n_u - 1):
+        for ir in range(n_ring):
+            ir1 = (ir + 1) % n_ring
+            bm_g.faces.new((rings[iu][ir], rings[iu+1][ir], rings[iu+1][ir1], rings[iu][ir1]))
+
+    for end_ring, rev in [(rings[0], True), (rings[-1], False)]:
+        c_end = sum((v.co for v in end_ring), Vector()) / len(end_ring)
+        vc = bm_g.verts.new(c_end)
+        for ir in range(n_ring):
+            ir1 = (ir + 1) % n_ring
+            if rev:
+                bm_g.faces.new((vc, end_ring[ir1], end_ring[ir]))
+            else:
+                bm_g.faces.new((vc, end_ring[ir], end_ring[ir1]))
+
+    bmesh.ops.recalc_face_normals(bm_g, faces=bm_g.faces)
+    gm = bpy.data.meshes.new(name)
+    bm_g.to_mesh(gm)
+    bm_g.free()
+    for p in gm.polygons:
+        p.use_smooth = True
+    gum = bpy.data.objects.new(name, gm)
+    bpy.context.scene.collection.objects.link(gum)
 
     mat_gum = bpy.data.materials.get("GumMat") or bpy.data.materials.new("GumMat")
     mat_gum.use_nodes = True
@@ -431,23 +611,21 @@ def create_gum_arch(name, z_center, y_front, width_x, height_z, arch_depth=0.145
     gum.data.materials.append(mat_gum)
     return gum
 
-# Full horseshoe gums wrapping cleanly back into inner cheeks (zero side opening behind fangs!)
-gum_upper_obj = create_gum_arch("GumUpper", z_center=15.724, y_front=-1.468, width_x=0.246, height_z=0.062, arch_depth=0.155)
-gum_lower_obj = create_gum_arch("GumLower", z_center=15.514, y_front=-1.448, width_x=0.208, height_z=0.058, arch_depth=0.135)
+gum_upper_obj = create_gum_arch("GumUpper", is_upper=True)
+gum_lower_obj = create_gum_arch("GumLower", is_upper=False)
 
-# Internal velvet-black concave throat & palate liner sealing any possible gap behind teeth/corners!
-# Flipped normals inward + matte zero-specular material so it NEVER forms a glossy sphere behind the teeth!
-bpy.ops.mesh.primitive_uv_sphere_add(segments=28, ring_count=18, radius=1.0, location=(0, 0, 0))
+# Wide, seamless velvet-black concave oral chamber seated safely BEHIND tongue & dental arches!
+bpy.ops.mesh.primitive_uv_sphere_add(segments=36, ring_count=22, radius=1.0, location=(0, 0, 0))
 mouth_dome_obj = bpy.context.active_object
 mouth_dome_obj.name = "MouthCavityBackdrop"
 bm_md = bmesh.new()
 bm_md.from_mesh(mouth_dome_obj.data)
-# Keep ONLY the recessed rear/top/side concave chamber (remove front cap faces pointing at the teeth!)
-front_faces = [f for f in bm_md.faces if f.calc_center_median().y < -0.55]
+# Remove front entry faces pointing at the teeth/tongue so it forms a pure deep concave throat dome!
+front_faces = [f for f in bm_md.faces if f.calc_center_median().y < -0.52]
 bmesh.ops.delete(bm_md, geom=front_faces, context='FACES')
 for v in bm_md.verts:
     sx, sy, sz = v.co.x, v.co.y, v.co.z
-    v.co = Vector((sx * 0.34, -1.04 + sy * 0.28, 15.63 + sz * 0.24))
+    v.co = Vector((sx * 0.36, -0.96 + sy * 0.28, 15.62 + sz * 0.23))
 bmesh.ops.reverse_faces(bm_md, faces=bm_md.faces)
 bm_md.to_mesh(mouth_dome_obj.data)
 bm_md.free()
@@ -456,17 +634,20 @@ for p in mouth_dome_obj.data.polygons:
     p.use_smooth = True
 
 def create_animoji_tongue():
+    """Smooth, plush Pixar Animoji tongue nestled strictly BEHIND the lower horseshoe arch (ZERO clipping!)"""
     bpy.ops.mesh.primitive_uv_sphere_add(segments=44, ring_count=26, radius=1.0, location=(0, 0, 0))
     tongue = bpy.context.active_object
     tongue.name = "Tongue"
     for v in tongue.data.vertices:
         sx, sy, sz = v.co.x, v.co.y, v.co.z
-        width_profile = 1.0 - 0.14 * (sy ** 2)
-        x = sx * 0.132 * width_profile
-        y = -1.23 + sy * 0.172
-        groove = -0.018 * math.exp(-(sx * sx) / 0.082) * max(0.0, sz)
-        arch = 0.022 * (1.0 - 0.55 * sy * sy)
-        z = 15.545 + sz * 0.046 + groove + arch
+        # Soft tapered front tip that sits cleanly INSIDE the lower horseshoe (never touching lower incisors!)
+        tip_taper = 1.0 - 0.30 * max(0.0, -sy) ** 1.5 - 0.10 * (sy ** 2)
+        x = sx * 0.145 * tip_taper
+        # Front tip at y = -1.365 (safely behind lower teeth lingual face at -1.445!)
+        y = -1.195 + sy * 0.170
+        groove = -0.016 * math.exp(-(sx * sx) / 0.085) * max(0.0, sz)
+        arch = 0.020 * (1.0 - 0.52 * sy * sy)
+        z = 15.535 + sz * 0.044 + groove + arch
         v.co = Vector((x, y, z))
     tongue.data.update()
     for p in tongue.data.polygons:
@@ -636,24 +817,22 @@ for o in [teeth_upper_obj, teeth_lower_obj, gum_upper_obj, gum_lower_obj, tongue
         v.co = animoji_sculpt_point(v.co, is_head=False, is_inner=True)
     o.data.update()
 
-# Seat Teeth & Gums seamlessly inside mouth (wider arch eliminates side openings behind fangs!)
+# Seat sculpted horseshoe Teeth, Gums & Tongue cleanly inside the curved mouth cavity (zero side gaps, zero tongue clipping!)
 for o in [teeth_upper_obj, gum_upper_obj]:
     for v in o.data.vertices:
-        v.co.x *= 0.93
-        v.co.z += 0.044
-        v.co.y += 0.014
+        v.co.z += 0.024
+        v.co.y += 0.012
     o.data.update()
 
 for o in [teeth_lower_obj, gum_lower_obj]:
     for v in o.data.vertices:
-        v.co.x *= 0.92
-        v.co.z += 0.032
-        v.co.y += 0.012
+        v.co.z += 0.022
+        v.co.y += 0.016
     o.data.update()
 
 for v in tongue_obj.data.vertices:
-    v.co.z += 0.018
-    v.co.y += 0.020
+    v.co.z += 0.022
+    v.co.y += 0.015
 tongue_obj.data.update()
 
 # Fuller glossy obsidian ellipsoid eyes filling the organic eye sockets cleanly corner-to-corner!
@@ -690,12 +869,21 @@ chin_verts_post = [
 for _ in range(18):
     bmesh.ops.smooth_vert(bm_s, verts=chin_verts_post, factor=0.45, use_axis_x=True, use_axis_y=True, use_axis_z=True)
 
+# Smooth the entire inner mouth bag + lip rim + corner folds (eliminates paper-thin jagged lip border!)
 inner_lip_verts_post = [
     v for v in bm_s.verts
-    if is_inner_v[v.index] or (mouth_transition_dist.get(v.index, 99) <= 2 and v.co.y > -1.56)
+    if is_inner_v[v.index] or mouth_transition_dist.get(v.index, 99) <= 2
 ]
-for _ in range(6):
-    bmesh.ops.smooth_vert(bm_s, verts=inner_lip_verts_post, factor=0.40, use_axis_x=True, use_axis_y=True, use_axis_z=True)
+for _ in range(10):
+    bmesh.ops.smooth_vert(bm_s, verts=inner_lip_verts_post, factor=0.38, use_axis_x=True, use_axis_y=True, use_axis_z=True)
+
+# Gentle outer vermilion lip roll smoothing so the lip curve stays plump and glass-smooth without stairsteps!
+outer_lip_rim = [
+    v for v in bm_s.verts
+    if not is_inner_v[v.index] and mouth_transition_dist.get(v.index, 99) in (1, 2, 3)
+]
+for _ in range(4):
+    bmesh.ops.smooth_vert(bm_s, verts=outer_lip_rim, factor=0.32, use_axis_x=True, use_axis_y=True, use_axis_z=True)
 
 # 4 gentle smoothing passes right around eye socket rims so corners curve organically (zero sharp clipped crease!)
 eye_rim_verts_post = [v for v in bm_s.verts if rim_weights[v.index] > 0.05]
@@ -913,13 +1101,13 @@ def head_vcol(vi, co, poly_idx):
             g *= rim_dark * 0.95
             b *= rim_dark * 0.98
 
-        # Seamless wet-line darkening on inner mouth-fold skin
+        # Seamless wet-line darkening STRICTLY inside the inner lip fold (never touching outer chin/cheeks!)
         tr_d = mouth_transition_dist.get(vi, 99)
-        if tr_d <= 2 and co.y > -1.565:
-            blend = (3 - tr_d) / 3.0 * smoothstep(-1.57, -1.51, co.y)
-            r *= (1.0 - blend * 0.58)
-            g *= (1.0 - blend * 0.74)
-            b *= (1.0 - blend * 0.70)
+        if tr_d <= 2 and co.y > -1.560 and abs(co.x) < 0.24:
+            blend = (3 - tr_d) / 3.0 * smoothstep(-1.560, -1.500, co.y)
+            r *= (1.0 - blend * 0.68)
+            g *= (1.0 - blend * 0.82)
+            b *= (1.0 - blend * 0.78)
 
         return (r, g, b)
 
@@ -1475,8 +1663,9 @@ for i, v in enumerate(tongue_obj.data.vertices):
     sk_tg_jaw.data[i].co = JAW_PIVOT + (tg_rot @ rel) + Vector((0.0, -0.015, -0.010))
 
     t_tip = max(0.0, min(1.0, (tg_y_back - v.co.y) / max(1e-4, tg_y_back - tg_y_front)))
-    ext_y = -0.27 * (t_tip ** 0.78)
-    ext_z = 0.075 * math.sin(t_tip * math.pi * 0.85) + 0.038 * t_tip - 0.050 * (t_tip ** 2.4)
+    ext_y = -0.30 * (t_tip ** 0.78)
+    # Lift cleanly up & over the lower incisors when sticking tongue out (zero tooth clipping!)
+    ext_z = 0.088 * math.sin(t_tip * math.pi * 0.85) + 0.044 * t_tip - 0.056 * (t_tip ** 2.4)
     ext_x = v.co.x * (0.04 * t_tip)
     sk_tg_out.data[i].co = v.co + Vector((ext_x, ext_y, ext_z))
 
@@ -2748,17 +2937,16 @@ def render_shot(filename, cam_loc, target=(0, 0, 0.02), shapes=None, accs=()):
     scene.render.filepath = os.path.join(SCRATCH_DIR, filename)
     bpy.ops.render.render(write_still=True)
 
-render_shot("v11_beanie_front_3q.png", (1.5, -3.5, 0.25), shapes={
-    "mouthSmileLeft": 0.85, "mouthSmileRight": 0.85, "jawOpen": 0.42
-}, accs=("Acc_Beanie", "Acc_NosePatch", "Acc_EarHoops"))
-render_shot("v11_beanie_back.png", (1.8, 3.4, 0.35), accs=("Acc_Beanie",))
-render_shot("v11_studiocans_shades.png", (1.5, -3.5, 0.14), shapes={
-    "mouthSmileLeft": 0.85, "mouthSmileRight": 0.85, "jawOpen": 0.35
-}, accs=("Acc_Headphones", "Acc_Shades"))
-render_shot("v11_nosepatch_discs.png", (1.3, -3.5, 0.10), shapes={
-    "mouthSmileLeft": 0.75, "mouthSmileRight": 0.45
-}, accs=("Acc_EditorialDiscs", "Acc_NosePatch", "Acc_FaceGems"))
-render_shot("v11_starshades_crown.png", (1.2, -3.6, 0.16), shapes={
-    "mouthSmileLeft": 0.85, "mouthSmileRight": 0.85, "jawOpen": 0.45
-}, accs=("Acc_Crown", "Acc_StarShades", "Acc_EarHoops"))
-print("ALL V11 VERIFICATION RENDERS COMPLETE!")
+render_shot("v12_mouth_closeup.png", (0.15, -1.95, -0.44), target=(0.0, 0.0, -0.50), shapes={
+    "mouthSmileLeft": 0.95, "mouthSmileRight": 0.95, "jawOpen": 0.56
+})
+render_shot("v12_mouth_wide.png", (0.65, -2.15, -0.35), target=(0.0, 0.0, -0.48), shapes={
+    "mouthSmileLeft": 1.0, "mouthSmileRight": 1.0, "jawOpen": 0.86, "eyeHappyLeft": 1.0, "eyeHappyRight": 1.0
+})
+render_shot("v12_mouth_tongue.png", (0.25, -2.05, -0.40), target=(0.0, 0.0, -0.48), shapes={
+    "mouthSmileLeft": 0.88, "mouthSmileRight": 0.82, "jawOpen": 0.66, "tongueOut": 1.0
+})
+render_shot("v12_hero_full.png", (1.25, -3.55, 0.12), shapes={
+    "mouthSmileLeft": 0.95, "mouthSmileRight": 0.95, "jawOpen": 0.52
+})
+print("ALL V12 MOUTH & TEETH VERIFICATION RENDERS COMPLETE!")

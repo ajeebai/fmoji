@@ -14,6 +14,8 @@
     font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'SF Pro Text', Inter,
       system-ui, sans-serif;
     -webkit-font-smoothing: antialiased;
+    user-select: none;
+    -webkit-user-select: none;
   }
 }
 
@@ -51,4 +53,27 @@ input[type='range']::-webkit-slider-thumb {
 }
 input[type='range']::-webkit-slider-thumb:active {
   transform: scale(1.08);
+}
+
+/* Animated Instagram Story conic gradient ring */
+@keyframes ig-story-spin {
+  0% {
+    transform: rotate(0deg);
+  }
+  100% {
+    transform: rotate(360deg);
+  }
+}
+
+.ig-story-gradient-spin {
+  background: conic-gradient(
+    from 0deg,
+    #feda75 0deg,
+    #fa7e1e 65deg,
+    #d62976 145deg,
+    #962fbf 225deg,
+    #4f5bd5 295deg,
+    #feda75 360deg
+  );
+  animation: ig-story-spin 4.2s linear infinite;
 }

@@ -27,6 +27,12 @@ interface MemojiSceneProps {
   isLive: boolean
   liveShapesRef: React.MutableRefObject<BlendshapeMap>
   liveHeadRef: React.MutableRefObject<HeadTransform>
+  selectedTattooId: string | null
+  isTattooTab: boolean
+  isDraggingTattoo: boolean
+  onSelectTattoo: (id: string | null) => void
+  onMoveTattoo: (id: string, u: number, v: number) => void
+  onDraggingTattooChange: (dragging: boolean) => void
   onRegisterExporter: (exporter: SceneExporter) => void
 }
 
@@ -45,17 +51,21 @@ interface TurntableState {
 }
 
 /**
- * Unified Camera Rig + High-Res Transparent PNG / Die-Cut Sticker & 360° Turntable Video Exporter
+ * Unified Camera Rig + High-Res Transparent PNG / Die-Cut Sticker / Square PFP & 360° Turntable Video Exporter
  */
 function CameraAndExportRig({
   cameraView,
   cameraViewTrigger,
   bgColor,
+  isDraggingTattoo,
+  suppressGizmoRef,
   onRegisterExporter,
 }: {
   cameraView: CameraAnglePreset
   cameraViewTrigger: number
   bgColor: string
+  isDraggingTattoo: boolean
+  suppressGizmoRef: React.MutableRefObject<boolean>
   onRegisterExporter: (exporter: SceneExporter) => void
 }) {
   const controlsRef = useRef<OrbitControlsImpl>(null)
@@ -66,25 +76,29 @@ function CameraAndExportRig({
   useEffect(() => {
     if (cameraViewTrigger === 0) return
     if (cameraView === 'front') {
-      animGoalRef.current = new THREE.Vector3(0.0, -0.06, 4.62)
+      animGoalRef.current = new THREE.Vector3(0.0, -0.1, 4.7)
     } else if (cameraView === 'threeQuarter') {
-      animGoalRef.current = new THREE.Vector3(1.18, 0.02, 4.46)
+      animGoalRef.current = new THREE.Vector3(1.18, -0.02, 4.56)
     } else if (cameraView === 'back') {
-      animGoalRef.current = new THREE.Vector3(1.5, 0.18, -4.35)
+      animGoalRef.current = new THREE.Vector3(1.5, 0.14, -4.46)
     }
   }, [cameraView, cameraViewTrigger])
 
-  // Register 2x Hi-Res Transparent PNG / Die-Cut Outline Sticker & 360° Turntable Video exporters
   useEffect(() => {
     const exporter: SceneExporter = {
       exportPng: async (opts) => {
         const scale = opts?.scale ?? 2
         const dieCutOutline = Boolean(opts?.dieCutOutline)
+        const squarePfpBg = opts?.squarePfpBg ?? null
 
         const prevPR = gl.getPixelRatio()
         const prevClearAlpha = gl.getClearAlpha()
         const prevBg = scene.background
         const targetPR = Math.min(3, Math.max(prevPR, scale))
+
+        suppressGizmoRef.current = true
+        // Wait 1 RAF so tattoo gizmo ring hides cleanly before snapshot
+        await new Promise((r) => requestAnimationFrame(r))
 
         try {
           scene.background = null
@@ -93,12 +107,41 @@ function CameraAndExportRig({
           gl.render(scene, camera)
           const rawUrl = gl.domElement.toDataURL('image/png')
 
+          if (squarePfpBg) {
+            // Render crisp 1080×1080 square Instagram PFP centered on the head with studio radial gradient!
+            return await new Promise<string>((resolve) => {
+              const img = new Image()
+              img.onload = () => {
+                const out = document.createElement('canvas')
+                out.width = 1080
+                out.height = 1080
+                const ctx = out.getContext('2d')!
+                const grad = ctx.createRadialGradient(540, 460, 60, 540, 540, 760)
+                grad.addColorStop(0, '#ffffff44')
+                grad.addColorStop(1, '#00000018')
+                ctx.fillStyle = squarePfpBg
+                ctx.fillRect(0, 0, 1080, 1080)
+                ctx.fillStyle = grad
+                ctx.fillRect(0, 0, 1080, 1080)
+                // Crop centered square matching the full circular IG PFP preview ring!
+                const side = Math.min(img.width, img.height) * 0.84
+                const sx = (img.width - side) * 0.5
+                const sy = Math.max(0, img.height * 0.44 - side * 0.5)
+                ctx.drawImage(img, sx, sy, side, side, 0, 0, 1080, 1080)
+                resolve(out.toDataURL('image/png'))
+              }
+              img.onerror = () => resolve(rawUrl)
+              img.src = rawUrl
+            })
+          }
+
           if (dieCutOutline) {
             const strokePx = Math.round(Math.max(12, Math.min(28, gl.domElement.width * 0.014)))
             return await applyDieCutStickerOutline(rawUrl, strokePx)
           }
           return rawUrl
         } finally {
+          suppressGizmoRef.current = false
           gl.setPixelRatio(prevPR)
           gl.setClearAlpha(prevClearAlpha)
           scene.background = prevBg
@@ -141,11 +184,12 @@ function CameraAndExportRig({
           scene.background = new THREE.Color(fillHex)
           gl.setClearAlpha(1)
 
-          const radius = Math.hypot(camera.position.x, camera.position.z) || 4.55
+          const radius = Math.hypot(camera.position.x, camera.position.z) || 4.65
           const startAngle = Math.atan2(camera.position.x, camera.position.z)
           const height = camera.position.y
 
           animGoalRef.current = null
+          suppressGizmoRef.current = true
           turntableRef.current = {
             active: true,
             startTime: performance.now(),
@@ -167,6 +211,7 @@ function CameraAndExportRig({
               gl.setClearAlpha(st.prevClearAlpha)
               turntableRef.current = null
             }
+            suppressGizmoRef.current = false
             const blob = new Blob(chunks, { type: mimeType || 'video/webm' })
             resolve(blob.size > 0 ? blob : null)
           }
@@ -176,7 +221,7 @@ function CameraAndExportRig({
       },
     }
     onRegisterExporter(exporter)
-  }, [gl, scene, camera, bgColor, onRegisterExporter])
+  }, [gl, scene, camera, bgColor, suppressGizmoRef, onRegisterExporter])
 
   useFrame((_, delta) => {
     const tt = turntableRef.current
@@ -185,11 +230,7 @@ function CameraAndExportRig({
       const t = Math.min(1, elapsed / tt.durationMs)
       const ease = t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2
       const angle = tt.startAngle + ease * Math.PI * 2
-      camera.position.set(
-        Math.sin(angle) * tt.radius,
-        tt.height,
-        Math.cos(angle) * tt.radius
-      )
+      camera.position.set(Math.sin(angle) * tt.radius, tt.height, Math.cos(angle) * tt.radius)
       controlsRef.current.update()
 
       if (t >= 1) {
@@ -213,13 +254,14 @@ function CameraAndExportRig({
   return (
     <OrbitControls
       ref={controlsRef}
-      target={[0, -0.18, 0]}
+      enabled={!isDraggingTattoo}
+      target={[0, -0.22, 0]}
       enablePan={false}
       enableZoom={true}
       enableDamping={true}
       dampingFactor={0.07}
       minDistance={2.6}
-      maxDistance={5.8}
+      maxDistance={6.0}
       minPolarAngle={Math.PI * 0.18}
       maxPolarAngle={Math.PI * 0.82}
       onStart={() => {
@@ -230,12 +272,7 @@ function CameraAndExportRig({
 }
 
 /**
- * 5 Sharply Differentiated Studio Lighting Moods + Dynamic Background Bounce:
- * - Apple: Clean bright Keynote porcelain studio
- * - Golden: Warm sunset amber key & rose-gold bounce
- * - Neon: Intense magenta + cyan cyberpunk club cross-light
- * - Rim: Moody low-front editorial portrait with blazing electric cyan + rose silhouette rims
- * - Noir: Dramatic high-contrast chiaroscuro film-noir raking key & deep shadow half-face
+ * 5 Sharply Differentiated Studio Lighting Moods + Dynamic Background Bounce
  */
 function StudioLights({
   lighting,
@@ -279,7 +316,6 @@ function StudioLights({
 
   return (
     <>
-      {/* Mood-calibrated Background Color Bounce on chin/cheeks/ears/rim */}
       <hemisphereLight
         args={[
           lighting === 'noir' ? '#cbd5e1' : lighting === 'warm' ? '#fff2de' : '#ffffff',
@@ -365,8 +401,15 @@ export function MemojiScene({
   isLive,
   liveShapesRef,
   liveHeadRef,
+  selectedTattooId,
+  isTattooTab,
+  isDraggingTattoo,
+  onSelectTattoo,
+  onMoveTattoo,
+  onDraggingTattooChange,
   onRegisterExporter,
 }: MemojiSceneProps) {
+  const suppressGizmoRef = useRef(false)
   const [envBg, setEnvBg] = useState(config.bgColor)
   useEffect(() => {
     const id = window.setTimeout(() => {
@@ -440,7 +483,7 @@ export function MemojiScene({
     <Canvas
       shadows
       dpr={[1, 2]}
-      camera={{ position: [1.18, 0.02, 4.46], fov: 35 }}
+      camera={{ position: [1.18, -0.02, 4.56], fov: 35 }}
       gl={{
         antialias: true,
         alpha: true,
@@ -454,7 +497,6 @@ export function MemojiScene({
 
       <Suspense fallback={null}>
         <Environment resolution={256} frames={1} key={`${envBg}_${config.lighting}`}>
-          {/* Primary crisp Pixar eye sparkle aligned cleanly for hero 3/4 & Front reflections */}
           <Lightformer
             form="circle"
             intensity={15.0}
@@ -462,7 +504,6 @@ export function MemojiScene({
             scale={0.62}
             color="#ffffff"
           />
-          {/* Secondary upper-right crisp studio sparkle for Front & right-orbit reflections */}
           <Lightformer
             form="circle"
             intensity={11.5}
@@ -470,7 +511,6 @@ export function MemojiScene({
             scale={0.44}
             color="#ffffff"
           />
-          {/* Tiny lower-center Pixar mini-pearl catchlight */}
           <Lightformer
             form="circle"
             intensity={9.0}
@@ -478,7 +518,6 @@ export function MemojiScene({
             scale={0.22}
             color="#eef6ff"
           />
-          {/* Mood-driven overhead & side/rear bounce panels (tucked behind Z=-1.1 to keep front eyes jet black!) */}
           <Lightformer
             form="rect"
             intensity={envMood.overhead}
@@ -522,14 +561,21 @@ export function MemojiScene({
           isLive={isLive}
           liveShapesRef={liveShapesRef}
           liveHeadRef={liveHeadRef}
+          selectedTattooId={selectedTattooId}
+          isTattooTab={isTattooTab}
+          onSelectTattoo={onSelectTattoo}
+          onMoveTattoo={onMoveTattoo}
+          onDraggingTattooChange={onDraggingTattooChange}
+          suppressGizmoRef={suppressGizmoRef}
         />
 
+        {/* Buoyant floating studio shadow well below the chin (generous airy gap above floor!) */}
         <ContactShadows
-          position={[0, -1.04, 0]}
-          opacity={config.lighting === 'noir' ? 0.42 : 0.24}
-          scale={3.6}
-          blur={2.6}
-          far={2.0}
+          position={[0, -1.38, 0]}
+          opacity={config.lighting === 'noir' ? 0.34 : 0.19}
+          scale={4.2}
+          blur={3.2}
+          far={2.7}
         />
       </Suspense>
 
@@ -537,6 +583,8 @@ export function MemojiScene({
         cameraView={cameraView}
         cameraViewTrigger={cameraViewTrigger}
         bgColor={config.bgColor}
+        isDraggingTattoo={isDraggingTattoo}
+        suppressGizmoRef={suppressGizmoRef}
         onRegisterExporter={onRegisterExporter}
       />
     </Canvas>

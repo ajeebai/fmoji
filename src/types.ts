@@ -23,14 +23,35 @@ export type MakeupStyle =
   | 'dollBlush'
   | 'glossyGoth'
   | 'cyberChrome'
-export type FaceTattooType =
-  | 'none'
-  | 'starFreckles'
-  | 'cyberSigil'
-  | 'cheekHearts'
-  | 'teardrop'
-  | 'lightning'
-  | 'tribalLines'
+
+export type UniversalTattooKind =
+  | 'star'
+  | 'heart'
+  | 'bolt'
+  | 'moon'
+  | 'moth'
+  | 'sigil'
+  | 'tear'
+  | 'runes'
+  | 'freckles'
+
+export interface TattooStamp {
+  id: string
+  kind: UniversalTattooKind
+  /** Cylindrical horizontal face surface coordinate (0.08..0.92, 0.5 = center nose) */
+  u: number
+  /** Vertical face surface coordinate (0.08..0.91, 0 = chin, 1 = forehead) */
+  v: number
+  /** Uniform stamp scale (0.4..2.0) */
+  size: number
+  /** Rotation in degrees (-180..180) */
+  rotation: number
+  /** Ink hex color */
+  color: string
+  /** Mirror symmetrically across left/right of face */
+  mirrored: boolean
+}
+
 export type BackdropMode = 'studio'
 export type LightingPreset = 'apple' | 'warm' | 'neon' | 'rim' | 'noir'
 export type CameraAnglePreset = 'threeQuarter' | 'front' | 'back'
@@ -56,14 +77,14 @@ export type CartoonAnimStyle =
 export interface MemojiConfig {
   skinColor: string
   skinFinish: SkinFinish
-  skinNormalScale: number // 0..1 depth of real micro_normal.jpg skin grain & derived micro-roughness/spec
-  skinNormalSize: number // 1..100 grain size (1 = fine silk, 100 = bold clay)
-  blushIntensity: number // 0..1 smooth vertex-color skin blush
-  sssStrength: number // 0..1 backlit pink/rose subsurface translucency on ears/crests/nose
+  skinNormalScale: number
+  skinNormalSize: number
+  blushIntensity: number
+  sssStrength: number
   makeup: MakeupStyle
   makeupColor: string
-  lipGloss: number // 0..1 editorial wet glass-lip specular shine
-  tattoo: FaceTattooType
+  lipGloss: number
+  tattoos: TattooStamp[]
   tattooColor: string
   eyewear: EyewearType
   eyewearColor: string
@@ -105,6 +126,10 @@ export interface ExpressionPreset {
 }
 
 export interface SceneExporter {
-  exportPng: (opts?: { scale?: number; dieCutOutline?: boolean }) => Promise<string | null>
+  exportPng: (opts?: {
+    scale?: number
+    dieCutOutline?: boolean
+    squarePfpBg?: string | null
+  }) => Promise<string | null>
   recordTurntable: (opts?: { durationMs?: number; bgColor?: string }) => Promise<Blob | null>
 }
