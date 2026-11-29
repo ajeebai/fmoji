@@ -26,7 +26,7 @@ import {
   TattooStamp,
   UniversalTattooKind,
 } from '../types'
-import { EDITION_JEWELRY, EYEWEAR, FACE_DETAILS, HEADWEAR, JEWELRY } from '../wardrobeCatalog'
+import { EYEWEAR, FACE_DETAILS, HEADWEAR, JEWELRY } from '../wardrobeCatalog'
 import { SavedLooks } from './SavedLooks'
 import { SpeechPanel } from './SpeechPanel'
 import { StudioColorPicker } from './StudioColorPicker'
@@ -38,6 +38,7 @@ export type CategoryId =
   | 'eyewear'
   | 'headwear'
   | 'jewelry'
+  | 'props'
   | 'face'
   | 'speech'
 
@@ -66,6 +67,9 @@ interface CustomizerPanelProps {
   canUndoTattoo: boolean
   speechRef: React.MutableRefObject<SpeechDrive | null>
   onSpeechAudition: () => void
+  onRingBell?: () => void
+  bellError: string
+  onPuff: () => void
   drawerRef?: RefObject<HTMLElement>
 }
 
@@ -74,6 +78,7 @@ const CATEGORIES: { id: CategoryId; label: string }[] = [
   { id: 'headwear', label: 'Headwear' },
   { id: 'eyewear', label: 'Eyewear' },
   { id: 'jewelry', label: 'Jewelry' },
+  { id: 'props', label: 'Props' },
   { id: 'tattoos', label: 'Tattoos' },
   ...(import.meta.env.DEV ? [{ id: 'face', label: 'Face' } as const] : []),
   { id: 'speech', label: 'Speech' },
@@ -170,7 +175,6 @@ function PillOption({
 }
 
 const HARDWARE_FINISHES: { id: HardwareFinish; label: string }[] = [
-  { id: 'gold', label: 'Gold' },
   { id: 'silver', label: 'Silver' },
   { id: 'gunmetal', label: 'Gunmetal' },
 ]
@@ -214,10 +218,13 @@ export function CustomizerPanel({
   canUndoTattoo,
   speechRef,
   onSpeechAudition,
+  onRingBell,
+  bellError,
+  onPuff,
   drawerRef,
 }: CustomizerPanelProps) {
   const [collapsed, setCollapsed] = useState(false)
-  const hasEarringFinish = config.earrings === 'earCuffs' || EDITION_JEWELRY.some(({ id }) => config.earrings === id)
+  const hasEarringFinish = config.earrings !== 'none'
 
   const selectedStamp =
     config.tattoos.find((t) => t.id === selectedTattooId) ??
@@ -568,9 +575,6 @@ export function CustomizerPanel({
                 {hasEarringFinish && (
                   <HardwareOptions finish={config.hardwareFinish} onSelect={(hardwareFinish) => onChangeConfig({ hardwareFinish })} />
                 )}
-                {config.headwear === 'headphones' && config.earrings !== 'none' && config.earrings !== 'crestRings' && (
-                  <p className="text-[11px] text-[#52525B]">This jewelry sits under Studio Cans.</p>
-                )}
               </div>
             )}
 
@@ -626,6 +630,35 @@ export function CustomizerPanel({
                     </div>
                   )
                 })}
+              </div>
+            )}
+
+            {activeCategory === 'props' && (
+              <div className="space-y-2">
+                <div className={catalogGrid}>
+                  <WardrobeTile label="Bubble Gum" icon="🫧" active={config.bubbleGum}
+                    onClick={() => {
+                      onChangeConfig({ bubbleGum: !config.bubbleGum })
+                      if (!config.bubbleGum) onPuff()
+                    }} />
+                  <WardrobeTile label="Service Bell" icon="🛎️" active={config.serviceBell}
+                    onClick={() => onChangeConfig({ serviceBell: !config.serviceBell })} />
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  {config.bubbleGum && (
+                    <button type="button" onClick={onPuff}
+                      className="rounded-full bg-[#F2F2F7] px-3 py-1.5 text-xs font-semibold text-[#3A3A3C]">
+                      Blow a bubble
+                    </button>
+                  )}
+                  {config.serviceBell && (
+                    <button type="button" disabled={!onRingBell} onClick={onRingBell}
+                      className="rounded-full bg-[#342751] px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-40">
+                      Ring bell
+                    </button>
+                  )}
+                </div>
+                {config.serviceBell && bellError && <p role="alert" className="text-xs text-[#B42318]">{bellError}</p>}
               </div>
             )}
 

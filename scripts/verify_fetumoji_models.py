@@ -90,12 +90,17 @@ def verify_models(output):
     require(acc_nodes["Acc_CourtCapFelt"].get("extras", {}).get("openCrown") is True,
             "The visor should leave the crown exposed")
     require("mesh" in acc_nodes.get("CrownPaddedFooting", {}), "The crown is missing its padded footing")
-    for node in ("HPCanopy", "HPCushion_-1", "HPCushion_1"):
-        require("mesh" in acc_nodes.get(node, {}), f"{node} is missing its contact geometry")
-        primitives = accessories["meshes"][acc_nodes[node]["mesh"]]["primitives"]
-        require(all("TEXCOORD_0" in primitive["attributes"] for primitive in primitives),
-                f"{node} is missing its fabric texture coordinates")
-    require("HPScalpPad" not in acc_nodes, "The headphones need their continuous canopy")
+    for side in ("L", "R"):
+        for part in ("Shell", "Stem", "Mic", "Vent"):
+            node = f"Y2KPod{side}{part}"
+            require("mesh" in acc_nodes.get(node, {}), f"{node} is missing its earbud geometry")
+    require(acc_nodes.get("WindUpKeyPivot", {}).get("children") and "mesh" in acc_nodes.get("WindUpKeySeat", {}),
+            "The wind-up key needs its fitted seat and moving grip")
+    hardware = next((m for m in accessories["materials"] if m["name"] == "AccHardware"), {})
+    pbr = hardware.get("pbrMetallicRoughness", {})
+    rgb = pbr.get("baseColorFactor", [])
+    require(pbr.get("metallicFactor", 0) >= 0.95 and len(rgb) == 4 and rgb[0] <= rgb[1] <= rgb[2],
+            "Jewelry needs cool polished hardware")
     beanie = acc_nodes["CrestBeanie"]
     require("mesh" in beanie and beanie.get("extras", {}).get("sewnShell") is True,
             "The beanie needs a continuous shell and hem")

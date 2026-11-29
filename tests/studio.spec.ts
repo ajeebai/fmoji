@@ -10,6 +10,7 @@ declare global {
     testFace: boolean
     testCameraDenied: boolean
     capturedStill?: { morph: number; cameraX: number }
+    bellAudio?: HTMLMediaElement
   }
 }
 
@@ -430,31 +431,107 @@ test('crafted accessories layer and the knit binding can be recolored', async ({
     headwear: 'beanie', beanieTrimColor: '#65729c' })
 })
 
-test('Studio Cans equip with woven cushions and remain compatible with Aviator', async ({ page }) => {
+test('Y2K Pods equip beside Aviators and chrome hoops', async ({ page }) => {
   await instrumentScene(page)
   await page.goto('/')
   await waitForModel(page)
   const pick = (name: string) => page.getByRole('button', { name, exact: true })
   await pick('Headwear').click()
-  await pick('Studio Cans').click()
+  await pick('Y2K Pods').click()
   await pick('Eyewear').click()
   await pick('Aviator').click()
+  await pick('Jewelry').click()
+  await pick('Chrome Hoops').click()
   await page.waitForFunction(() => {
     const { scene } = window.studioTest
     const headphones = scene.getObjectByName('Acc_Headphones')
-    if (!headphones?.visible || !scene.getObjectByName('Acc_Pilot')?.visible) return false
-    return ['HPCanopy', 'HPCushion_-1', 'HPCushion_1'].every((name) => {
-      let woven = false
-      headphones.getObjectByName(name)?.traverseVisible((object) => {
+    if (!headphones?.visible || !scene.getObjectByName('Acc_Pilot')?.visible ||
+        !scene.getObjectByName('Acc_EarHoops')?.visible) return false
+    return ['L', 'R'].every((side) => {
+      let translucent = false
+      headphones.getObjectByName(`Y2KPod${side}Shell`)?.traverseVisible((object) => {
         const mesh = object as Mesh<import('three').BufferGeometry, import('three').MeshPhysicalMaterial>
         const material = mesh.material
-        if (material?.name === 'AccHeadphoneTextile' && material.map && material.bumpMap && mesh.geometry.attributes.uv) {
-          woven = true
+        if (material?.name === 'AccPodShell' && material.transmission > 0.2) {
+          translucent = true
         }
       })
-      return woven
+      return translucent && headphones.getObjectByName(`Y2KPod${side}Stem`)
     })
   })
+})
+
+test('chrome hardware and the three interactive props work with saved looks and speech', async ({ page }) => {
+  await instrumentScene(page)
+  await page.addInitScript(() => {
+    if (!localStorage.getItem('fetumoji.studio')) {
+      localStorage.setItem('fetumoji.studio', JSON.stringify({
+        version: 1, current: { config: { earrings: 'studs', hardwareFinish: 'gold' } },
+      }))
+    }
+    const play = HTMLMediaElement.prototype.play
+    HTMLMediaElement.prototype.play = function () {
+      if (!this.src.endsWith('/speech/service-bell.wav')) return play.call(this)
+      return play.call(this).then(() => {
+        // Hold the chime beat as soon as playback starts. The actual audio
+        // clock can advance past it before a software WebGL frame completes.
+        this.pause()
+        this.currentTime = 0.40
+        window.bellAudio = this
+      })
+    }
+  })
+  await page.goto('/')
+  await waitForModel(page)
+  const pick = (name: string) => page.getByRole('button', { name, exact: true })
+  await pick('Jewelry').click()
+  await expect(pick('Chrome Studs')).toHaveAttribute('aria-pressed', 'true')
+  await expect(pick('Silver')).toHaveAttribute('aria-pressed', 'true')
+  await page.waitForFunction(() => {
+    const studs = window.studioTest.scene.getObjectByName('Acc_EarStuds')
+    const mesh = studs?.children[0] as Mesh<import('three').BufferGeometry, import('three').MeshPhysicalMaterial>
+    return studs?.visible && mesh.material.name === 'AccHardware' &&
+      mesh.material.color.getHexString() === 'dce4ee' && mesh.material.metalness > 0.95
+  })
+
+  await pick('Headwear').click()
+  await pick('Wind-up Key').click()
+  await page.waitForFunction(() => {
+    const { camera, scene } = window.studioTest
+    return camera.position.z < -4.3 && scene.getObjectByName('Acc_WindUpKey')?.visible &&
+      (scene.getObjectByName('WindUpKeyPivot')?.rotation.z ?? 0) > 1.45
+  })
+  await pick('Neutral').click()
+  await page.waitForFunction(() => (window.studioTest.scene.getObjectByName('WindUpKeyPivot')?.rotation.z ?? 0) > 2.9)
+
+  await chooseView(page, 'Front')
+  await pick('Props').click()
+  await pick('Bubble Gum').click()
+  await page.waitForFunction(() => {
+    const gum = window.studioTest.scene.getObjectByName('BubbleGum')
+    return gum?.visible && gum.scale.x > 0.16 && gum.position.z > 1.10
+  })
+  await pick('Service Bell').click()
+  await expect(pick('Ring bell')).toBeEnabled()
+  await pick('Ring bell').click()
+  await expect.poll(() => page.evaluate(() => {
+    const { scene } = window.studioTest
+    return {
+      time: window.bellAudio?.currentTime.toFixed(2),
+      lookingDown: (scene.getObjectByName('EyeLeft')?.rotation.x ?? 0) > 0.10,
+      bubbleVisible: scene.getObjectByName('BubbleGum')?.visible,
+    }
+  }), { timeout: 20000 }).toEqual({ time: '0.40', lookingDown: true, bubbleVisible: false })
+  await page.evaluate(() => { window.bellAudio!.currentTime = 2.31 })
+  await page.waitForFunction(() => {
+    const mesh = window.studioTest.scene.getObjectByName('FetumojiHead_1') as Mesh
+    return mesh.morphTargetInfluences![mesh.morphTargetDictionary!.jawOpen] > 0.17
+  }, undefined, { timeout: 15000 })
+  await page.reload()
+  await waitForModel(page)
+  await pick('Props').click()
+  await expect(pick('Bubble Gum')).toHaveAttribute('aria-pressed', 'true')
+  await expect(pick('Service Bell')).toHaveAttribute('aria-pressed', 'true')
 })
 
 test('speech follows audio time, including closures, lip contact, seeking and stop', async ({ page }) => {
@@ -628,7 +705,7 @@ test('earring charms swing from independent mounts and come to rest', async ({ p
     const pivot = window.studioTest.scene.getObjectByName(`Acc_LostKeysSwing_${side}`)
     return pivot && Math.abs(pivot.rotation.x) < 0.005 && Math.abs(pivot.rotation.z) < 0.005
   }))
-  await pick('Gold Studs').click()
+  await pick('Chrome Studs').click()
   await page.waitForFunction(() => {
     const { scene } = window.studioTest
     const studs = scene.getObjectByName('Acc_EarStuds')

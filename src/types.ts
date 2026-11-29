@@ -5,7 +5,7 @@ export type SkinFinish = 'porcelain' | 'clay' | 'glossy' | 'chrome'
 export type EyewearType = typeof EYEWEAR[number]['id']
 export type HeadwearType = typeof HEADWEAR[number]['id']
 export type EarringType = typeof JEWELRY[number]['id']
-export type HardwareFinish = 'gold' | 'silver' | 'gunmetal'
+export type HardwareFinish = 'silver' | 'gunmetal'
 
 export type UniversalTattooKind =
   | 'star'
@@ -83,6 +83,8 @@ export interface MemojiConfig {
   headwearColor: string
   beanieTrimColor: string | null
   earrings: EarringType
+  bubbleGum: boolean
+  serviceBell: boolean
   bgMode: BackdropMode
   bgColor: string
   lighting: LightingPreset

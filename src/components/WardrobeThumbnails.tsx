@@ -18,7 +18,7 @@ const catalogColors: Record<string, Record<string, string>> = {
   'headwear-crown': { AccHeadPrimary: '#d2973c' },
   'headwear-halo': { AccHeadPrimary: '#ecc66f' },
   'eyewear-round': { AccPrimaryMat: '#313851' },
-  'eyewear-browline': { AccPrimaryMat: '#4a3233', AccHardware: '#be8b4d' },
+  'eyewear-browline': { AccPrimaryMat: '#4a3233' },
   'eyewear-shades': { AccPrimaryMat: '#733d29' },
   'eyewear-starShades': { AccPrimaryMat: '#bb4372', AccLensStar: '#fa709b' },
   'eyewear-visor': { AccPrimaryMat: '#3f6784' },
@@ -88,13 +88,13 @@ export function WardrobeThumbnails({ modelUrl, onThumbnail }: {
     if (bounds.isEmpty()) return
 
     const materials = new Map<THREE.MeshStandardMaterial, THREE.MeshStandardMaterial>()
-    const colors = { AccHardware: '#d6a053', ...catalogColors[key] }
+    const colors = catalogColors[key]
     gear.traverse((object) => {
       const mesh = object as THREE.Mesh
       if (!mesh.isMesh) return
       const tint = (source: THREE.Material) => {
         const original = source as THREE.MeshStandardMaterial
-        const color = (colors as Record<string, string>)[source.name]
+        const color = colors?.[source.name]
         if (!color || !original.color) return source
         let material = materials.get(original)
         if (!material) {
@@ -117,7 +117,8 @@ export function WardrobeThumbnails({ modelUrl, onThumbnail }: {
     const size = bounds.getSize(new THREE.Vector3())
     const radius = Math.max(size.x, size.y, size.z) * 0.56
     const camera = new THREE.OrthographicCamera(-radius, radius, radius, -radius, 0.1, 12)
-    const view = jewelry ? new THREE.Vector3(1.8, 0.48, 3.4)
+    const view = key === 'headwear-windUpKey' ? new THREE.Vector3(1.0, 0.5, -4)
+      : jewelry ? new THREE.Vector3(1.8, 0.48, 3.4)
       : headwear ? new THREE.Vector3(1.8, 1.48, 4) : new THREE.Vector3(0.58, 0.40, 4)
     camera.position.copy(center).add(view)
     camera.lookAt(center)

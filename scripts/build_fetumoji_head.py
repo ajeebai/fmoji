@@ -1873,6 +1873,7 @@ mat_acc_metal = make_acc_mat("AccMetalAccent", (0.88, 0.90, 0.94), rough=0.14, m
 mat_acc_head = make_acc_mat("AccHeadPrimary", (0.94, 0.72, 0.18), rough=0.22, metal=0.45, coat=0.6)
 mat_acc_cushion = make_acc_mat("AccCushion", (0.14, 0.15, 0.19), rough=0.82, metal=0.0, coat=0.0)
 mat_acc_gold = make_acc_mat("AccGold", (0.96, 0.76, 0.24), rough=0.12, metal=0.96, coat=0.8)
+mat_hardware = make_acc_mat("AccHardware", wardrobe["linear_rgb"]("#dce4ee"), rough=0.16, metal=0.97, coat=0.52)
 mat_acc_pearl = make_acc_mat("AccPearl", (0.99, 0.99, 1.0), rough=0.08, metal=0.1, coat=1.0)
 mat_acc_knit = make_acc_mat("AccHeadPrimary", (0.94, 0.72, 0.18), rough=0.22, metal=0.45, coat=0.6)
 mat_acc_patch = make_acc_mat("AccPatchBase", (0.98, 0.84, 0.74), rough=0.72, metal=0.0, coat=0.05)
@@ -2079,43 +2080,26 @@ for side, end_p in [(-1.0, visor_end_r), (1.0, visor_end_l)]:
     visor_parts.append(pod)
 join_to_group("Acc_Visor", visor_parts)
 
-# --- ACCESSORY 4: SCULPT-FITTED STUDIO HEADPHONES ---
-hp_parts = []
+# --- ACCESSORY 4: FITTED Y2K STEM EARBUDS ---
 crest_max_z = max(v.co.z for v in head_obj.data.vertices)
-cup_y = ear_root_l.y + 0.092
-cup_z = ear_root_l.z + 0.044
-cup_seats = []
-cup_axis = Vector((0, cup_y, cup_z))
-for side in (-1, 1):
-    for row in range(1, 21):
-        for i in range(96):
-            profile = contact["cup_profile"](cup_axis, side, math.tau * i / 96, row / 20, 0)
-            probe = (2.4 * side, profile.y, profile.z)
-            hit, _, _, _ = head_bvh.ray_cast(Vector(probe), Vector((-side, 0, 0)), 2.4)
-            if hit is not None:
-                cup_seats.append((hit.x - profile.x) * side)
-cup_x = max(cup_seats, default=ear_root_l.x) + 0.074
+pod_shell = make_acc_mat("AccPodShell", wardrobe["linear_rgb"]("#adc3f1"), rough=0.24, metal=0.23, coat=0.48)
+pod_chrome = make_acc_mat("AccPodChrome", (0.76, 0.80, 0.92), rough=0.15, metal=0.96, coat=0.26)
+pod_rubber = make_acc_mat("AccPodSeal", (0.038, 0.043, 0.062), rough=0.65, metal=0, coat=0.03)
+pod_anchor = Vector((ear_root_l.x + 0.122, 0, ear_root_l.z + 0.039))
+pod_parts = [
+    part for side in (-1, 1) for part in contact["stem_earbud"](
+        side, pod_anchor, contact_surfaces, pod_shell, pod_chrome, pod_rubber,
+        wardrobe["mesh_object"], create_tube, wardrobe["bead"],
+    )
+]
+join_to_group("Acc_Headphones", pod_parts)
 
-textile = make_acc_mat("AccHeadphoneTextile", (0.090, 0.135, 0.160), rough=0.91, metal=0, coat=0)
-binding = make_acc_mat("AccHeadphoneBinding", (0.060, 0.090, 0.111), rough=0.68, metal=0, coat=0.08)
-coating = make_acc_mat("AccHeadphoneShell", (0.090, 0.172, 0.203), rough=0.42, metal=0.42, coat=0.24)
-steel = make_acc_mat("AccHeadphoneSteel", (0.38, 0.45, 0.48), rough=0.32, metal=0.83, coat=0.18)
-canopy, hinges = contact["headphone_band"](
-    "HPCanopy", cup_x + 0.067, cup_y, cup_z + 0.48, contact_surfaces, textile, binding, wardrobe["mesh_object"],
+key_seat, key_grip, key_origin = keepsakes["wind_up_key"](
+    contact_surfaces, contact["radial_point"], contact["raise_contact_vertices"], make_acc_mat,
+    wardrobe["mesh_object"], create_tube, wardrobe["bead"],
 )
-hp_parts.append(canopy)
-for side, end in zip((-1, 1), hinges):
-    center = Vector((side * cup_x, cup_y, cup_z))
-    hp_parts.extend(contact["headphone_cup"](
-        f"HPCup_{side}", center, side, coating, binding, wardrobe["mesh_object"], create_tube,
-    ))
-    hinge = center + Vector((side * 0.078, 0.049, 0.358))
-    hp_parts.append(create_tube(f"HPSlider_{side}", [end + Vector((0, 0, 0.018)), end.lerp(hinge, 0.56), hinge],
-                                0.026, segs=14, mat=steel))
-    hp_parts.append(wardrobe["bead"](f"HPPivot_{side}", hinge, (0.042, 0.065, 0.043), binding))
-    button = center + Vector((side * 0.179, 0.076, 0.178))
-    hp_parts.append(wardrobe["bead"](f"HPButton_{side}", button, (0.014, 0.037, 0.032), steel))
-headphones_group = join_to_group("Acc_Headphones", hp_parts)
+key_parts = key_seat + key_grip
+key_group = join_to_group("Acc_WindUpKey", key_parts)
 
 # --- ACCESSORY 5: SCULPTED ROYAL MINI CROWN (SEATED FLUSH BETWEEN TWIN CRESTS!) ---
 crown_parts = []
@@ -2219,10 +2203,10 @@ for side in (-1.0, 1.0):
     st_o.name = f"EarStud_{side}"
     for p in st_o.data.polygons:
         p.use_smooth = True
-    st_o.data.materials.append(mat_acc_gold)
+    st_o.data.materials.append(mat_hardware)
     stud_parts.append(st_o)
 
-    # Thick sculpted gold hoop hanging around exact earlobe piercing anchor!
+    # The hoop hangs directly from the earlobe piercing.
     hp_pts = []
     for k in range(32):
         a = (k / 32.0) * math.pi * 2
@@ -2231,7 +2215,7 @@ for side in (-1.0, 1.0):
             lobe.y + math.cos(a) * 0.125,
             lobe.z - 0.098 + math.sin(a) * 0.125
         )))
-    hoop_o = create_tube(f"EarHoop_{side}", hp_pts, 0.026, segs=14, mat=mat_acc_gold, closed=True)
+    hoop_o = create_tube(f"EarHoop_{side}", hp_pts, 0.026, segs=14, mat=mat_hardware, closed=True)
     register_pendulum("Acc_EarHoops", [hoop_o], lobe + Vector((side * 0.015, 0.0, 0.015)), 10.4, 0.14)
     hoop_parts.append(hoop_o)
 
@@ -2355,25 +2339,25 @@ for side in (-1.0, 1.0):
                 (ring_pts[(k - 1) % len(ring_pts)] + ring_pts[k] * 2.0 + ring_pts[(k + 1) % len(ring_pts)]) * 0.25
                 for k in range(len(ring_pts))
             ]
-        cring_parts.append(create_tube(f"CrestRing_{side}_{r_idx}", ring_pts, r_thick, segs=14, mat=mat_acc_gold, closed=True))
+        cring_parts.append(create_tube(f"CrestRing_{side}_{r_idx}", ring_pts, r_thick, segs=14, mat=mat_hardware, closed=True))
 
 join_to_group("Acc_CrestRings", cring_parts)
 
-# --- ACCESSORY 11: EDITORIAL MARBLED MOTHER-OF-PEARL STATEMENT DISCS (ANCHORED TO EARLOBE WITH GOLD CLASP!) ---
+# --- ACCESSORY 11: MARBLED MOTHER-OF-PEARL DISCS IN POLISHED BEZELS ---
 disc_parts = []
 for side in (-1.0, 1.0):
     lobe = Vector((side * ear_l_lobe.x, ear_l_lobe.y, ear_l_lobe.z))
     disc_r = 0.33
-    # Sculpted brushed-gold stud clasp seated right into the earlobe piercing (ZERO floating gap!)
+    # Seat the polished clasp at the earlobe piercing.
     bpy.ops.mesh.primitive_uv_sphere_add(segments=16, ring_count=12, radius=0.052, location=lobe + Vector((side * 0.018, -0.012, 0.0)))
     clasp = bpy.context.active_object
     clasp.name = f"EditorialDiscClasp_{side}"
     for p in clasp.data.polygons:
         p.use_smooth = True
-    clasp.data.materials.append(mat_acc_gold)
+    clasp.data.materials.append(mat_hardware)
     disc_parts.append(clasp)
 
-    # Top of gold bezel rim connects DIRECTLY into the gold ear stud clasp!
+    # Connect the top of the bezel to the clasp.
     disc_center = lobe + Vector((side * 0.055, -0.015, -disc_r + 0.012))
     yaw_rot = Matrix.Rotation(side * math.radians(-28.0), 3, 'Z') @ Matrix.Rotation(side * math.radians(8.0), 3, 'Y')
     n_disc = 48
@@ -2424,7 +2408,7 @@ for side in (-1.0, 1.0):
         a = (k / 48.0) * math.pi * 2.0
         local_ring = Vector((0.0, math.cos(a) * (disc_r + 0.014), math.sin(a) * (disc_r + 0.014)))
         bezel_pts.append(disc_center + (yaw_rot @ local_ring))
-    bz_obj = create_tube(f"EditorialDiscRim_{side}", bezel_pts, 0.028, segs=16, mat=mat_acc_gold, closed=True)
+    bz_obj = create_tube(f"EditorialDiscRim_{side}", bezel_pts, 0.028, segs=16, mat=mat_hardware, closed=True)
     disc_parts.append(bz_obj)
     register_pendulum("Acc_EditorialDiscs", [d_obj, bz_obj], clasp.location.copy(), 7.8, 0.12)
 
@@ -2566,7 +2550,6 @@ join_to_group("Acc_Browline", browline_parts)
 
 
 # --- ENAMEL BROW BAR & DOUBLE-RAIL EAR CUFFS ---
-mat_hardware = make_acc_mat("AccHardware", (0.83, 0.60, 0.33), rough=0.26, metal=0.92, coat=0.35)
 mat_enamel = make_acc_mat("AccHardwareEnamel", (0.075, 0.021, 0.13), rough=0.18, metal=0.18, coat=0.9)
 
 
@@ -2746,10 +2729,8 @@ for group_name in eyewear_groups:
             obj.parent = group
             acc_groups[group_name].append(obj)
 
-def worn_eyewear(name, weights, temples_only=False):
+def worn_eyewear(name, weights):
     group, *parts = acc_groups[name]
-    if temples_only:
-        parts = [part for part in parts if "Arm_" in part.name]
     transform = fit["placement"](anchors[group], weights)
     clearances = eyewear_fit[group]
     near = clearances["skin"]
@@ -2760,31 +2741,17 @@ def worn_eyewear(name, weights, temples_only=False):
         yield fit["face_geometry"](parts, {"wearReach": reach}, lambda point: transform(point) + translation)
 
 
-# The foam follows the actual path of the eyewear where it meets the ear.
-# Keep this fitted relief local instead of cutting a groove around the pad.
-temple_points, temple_faces = [], []
-for weights in fit["FIT_POSES"].values():
-    for name in eyewear_groups:
-        for points, faces in worn_eyewear(name, weights, temples_only=True):
-            offset = len(temple_points)
-            temple_points.extend(points)
-            temple_faces.extend(tuple(i + offset for i in face) for face in faces
-                                if any(points[i].y > cup_y - 0.40 for i in face))
-cushion_surfaces = [*contact_surfaces, BVHTree.FromPolygons(temple_points, temple_faces)]
-for side in (-1, 1):
-    cushion = contact["ear_cushion"](
-        f"HPCushion_{side}", Vector((side * cup_x, cup_y, cup_z)), side,
-        cushion_surfaces, textile, wardrobe["mesh_object"],
-    )
-    cushion.parent = headphones_group
-    hp_parts.append(cushion)
-    acc_groups["Acc_Headphones"].append(cushion)
-
 headwear_parts = {
-    "Beanie": beanie_parts, "Crown": crown_parts, "Halo": halo_parts, "Headphones": hp_parts,
+    "Beanie": beanie_parts, "Crown": crown_parts, "Halo": halo_parts, "Y2K Pods": pod_parts,
+    "Wind-up key": key_parts,
     **{key: acc_groups[key][1:] for key in hat_groups},
     **{item["group"]: acc_groups[item["group"]][1:] for item in saddle_items},
 }
+for turn in range(1, 8):
+    rotation = Matrix.Rotation(math.tau * turn / 8, 3, 'Y')
+    grip = fit["tree_for"](key_grip, {}, step=lambda point: key_origin + rotation @ (point - key_origin))
+    if any(grip.overlap(scalp) for scalp in contact_surfaces):
+        raise RuntimeError("The wind-up key touches the scalp while turning")
 for prop, parts in (
     ("Ear cuff", ear_cuffs), ("Brow bar", brow_pin), *headwear_parts.items(),
     *((key, acc_groups[key][1:]) for key in extra_jewelry),
@@ -2812,8 +2779,6 @@ jewelry_parts = {
 for name, parts in jewelry_parts.items():
     jewelry = fit["tree_for"](parts, {})
     for hat, states in hat_states.items():
-        if hat == "Headphones" and name != "crest rings":
-            continue  # The ear cups cover earrings in the studio.
         if any(state.overlap(jewelry) for state in states):
             raise RuntimeError(f"{name} intersects {hat}")
 for pose_name, weights in fit["FIT_POSES"].items():
@@ -2833,7 +2798,7 @@ print("Headwear layers: clear of visible jewelry, the brow bar, and fitted eyewe
 # Check the four corners and axes of the intended swing range. Keep the earlobe
 # contact beyond the pivot's hardware fixed and shorten any swing that would clip.
 scalps = [fit["tree_for"]([head_obj], weights) for weights in fit["FIT_POSES"].values()]
-visible_hats = [state for name, states in hat_states.items() if name != "Headphones" for state in states]
+visible_hats = [state for states in hat_states.values() for state in states]
 for swing in pendulums:
     origin = swing["origin"]
     points, faces = fit["face_geometry"](swing["parts"], {})
@@ -2947,6 +2912,13 @@ for obj, origin, poses in rigid_accessories:
 
 all_acc_objs = []
 swing_parents = {}
+key_pivot = bpy.data.objects.new("WindUpKeyPivot", None)
+bpy.context.scene.collection.objects.link(key_pivot)
+key_pivot.parent = key_group
+key_pivot.location = (key_origin - head_center) * scale
+all_acc_objs.append(key_pivot)
+for part in key_grip:
+    swing_parents[part] = key_pivot, key_origin
 for swing in pendulums:
     group = swing["group"]
     suffix = "L" if swing["origin"].x > 0 else "R"

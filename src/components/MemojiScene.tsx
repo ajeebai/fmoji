@@ -19,6 +19,8 @@ import {
 import { applyDieCutStickerOutline, cropProfilePicture } from '../utils/exportStudio'
 import type { SpeechDrive } from '../speech/visemes'
 import { ACCESSORIES_MODEL_URL, FetumojiModel } from './FetumojiModel'
+import { ServiceBell } from './StudioProps'
+import type { BellPerformance } from '../hooks/useServiceBell'
 import { WardrobeThumbnails } from './WardrobeThumbnails'
 
 interface MemojiSceneProps {
@@ -34,6 +36,8 @@ interface MemojiSceneProps {
   cameraViewTrigger: number
   isLive: boolean
   speechRef: React.MutableRefObject<SpeechDrive | null>
+  bellPerformanceRef: React.MutableRefObject<BellPerformance | null>
+  onRingBell?: () => void
   liveShapesRef: React.MutableRefObject<BlendshapeMap>
   liveHeadRef: React.MutableRefObject<HeadTransform>
   selectedTattooId: string | null
@@ -393,6 +397,8 @@ export function MemojiScene({
   cameraViewTrigger,
   isLive,
   speechRef,
+  bellPerformanceRef,
+  onRingBell,
   liveShapesRef,
   liveHeadRef,
   selectedTattooId,
@@ -529,6 +535,7 @@ export function MemojiScene({
           presetTriggerCount={presetTriggerCount}
           isLive={isLive}
           speechRef={speechRef}
+          bellPerformanceRef={bellPerformanceRef}
           liveShapesRef={liveShapesRef}
           liveHeadRef={liveHeadRef}
           selectedTattooId={selectedTattooId}
@@ -539,6 +546,7 @@ export function MemojiScene({
           onShuffle={onShuffle}
           captureRef={captureRef}
         />
+        {config.serviceBell && <ServiceBell performanceRef={bellPerformanceRef} onRing={onRingBell} captureRef={captureRef} />}
 
         {/* Buoyant floating studio shadow well below the chin (generous airy gap above floor!) */}
         <ContactShadows

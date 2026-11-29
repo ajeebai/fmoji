@@ -1,5 +1,5 @@
 """Attachment surfaces for accessories that meet the sculpt."""
-from math import cos, pi, sin, tau
+from math import cos, sin, tau
 
 from mathutils import Vector
 from mathutils.bvhtree import BVHTree
@@ -114,136 +114,69 @@ def ear_mount(name, x, z, skin, material, mesh_object):
     return mesh_object(name, verts, faces, material)
 
 
-def textile_uv(obj, rings, sections, length, girth, closed=False):
-    mesh = obj.data
-    uv = mesh.uv_layers.new(name="UVMap")
-    for face in mesh.polygons:
-        indices = [divmod(i, sections) for i in face.vertices]
-        wrap_ring = closed and {0, rings - 1} <= {i for i, _ in indices}
-        wrap_section = {0, sections - 1} <= {j for _, j in indices}
-        for loop, (i, j) in zip(face.loop_indices, indices):
-            u = rings if wrap_ring and i == 0 else i
-            v = sections if wrap_section and j == 0 else j
-            uv.data[loop].uv = (u * length / (rings if closed else rings - 1), v * girth / sections)
+def stem_earbud(side, anchor, surfaces, casing, metal, rubber, mesh, tube, bead):
+    """Sculpt a small lobe-facing pod around the front pocket of one ear."""
+    axis = Vector((0, -1, 0))
+    center = Vector((side * anchor.x, 0.43, anchor.z))
+    angles = [i * tau / 56 for i in range(56)]
 
+    def cut(angle, size, depth):
+        c, s = cos(angle), sin(angle)
+        # A small raised corner flows into the rear sweep of the ear.
+        tip = max(0, cos(angle - 0.54)) ** 7
+        x = size * (c * 0.091 + tip * 0.014)
+        z = size * (s * 0.075 + tip * 0.016)
+        return center + Vector((side * x, 1.05 * x + z * 0.18 - depth, z))
 
-def headphone_band(name, x_end, y_end, z_axis, surfaces, textile, binding, mesh_object):
-    """A soft arch with a fitted woven pad inside its rounded crown."""
-    count, sections = 97, 24
+    # Sit the raked housing just over the silicone seat. Probe the entire
+    # footprint to allow for the ridge in front of the pocket.
+    offsets = []
+    for row in range(1, 9):
+        for angle in angles:
+            p = cut(angle, row / 8, 0)
+            ray = Vector((p.x, 0.43, p.z))
+            hit = radial_point(ray, axis, surfaces, 0.012)
+            if hit is not None:
+                offsets.append(hit.y - (p.y - center.y))
+    center.y = min(offsets)
+
+    lower = [(0.39, -0.032), (0.67, -0.023), (0.86, -0.009)]
     points = []
-    for i in range(count):
-        angle = pi * (i / (count - 1) - 0.5)
-        lateral, crown = sin(angle), cos(angle)
-        direction = Vector((lateral, 0, crown))
-        y_center = y_end - 0.77 * crown ** 1.25
-        half_width = 0.044 + 0.103 * crown ** 1.9
-        # Keep one simple arch above the brow. Only the padding follows the
-        # smaller changes in the crown, so the outer curve stays continuous.
-        arch = ((abs(lateral) / x_end) ** 2.8 + (crown / 0.913) ** 2.8) ** (-1 / 2.8)
-        depth = 0.054 + 0.182 * crown ** 2.4
-        profile = []
-        for j in range(sections):
-            turn = tau * j / sections
-            origin = Vector((0, y_center + half_width * cos(turn), z_axis))
-            seat = radial_point(origin, direction, surfaces, 0.014)
-            fit = (seat - origin).dot(direction) if seat is not None else 0
-            profile.append((origin, fit, 0.50 + 0.50 * sin(turn)))
-        outer = max(arch, max(fit for _, fit, _ in profile) + 0.028)
-        for origin, fit, fullness in profile:
-            inner = max(outer - depth, fit)
-            radius = inner + (outer - inner) * fullness
-            points.append(origin + direction * radius)
-    faces = [(i*sections+j, i*sections+(j+1)%sections, (i+1)*sections+(j+1)%sections, (i+1)*sections+j)
-             for i in range(count - 1) for j in range(sections)]
-    faces.extend((tuple(range(sections)), tuple(reversed(range((count-1)*sections, count*sections)))))
-
-    def outward(point):
-        return Vector((point.x, 0, point.z - z_axis)).normalized()
-
-    points = raise_contact_vertices(points, faces, surfaces, outward, name)
-    obj = mesh_object(name, points, faces, binding)
-    obj.data.materials.append(textile)
-    for face in obj.data.polygons:
-        i, j = divmod(face.index, sections)
-        inside = sin((j + 0.5) * tau / sections)
-        u = 2 * (i + 0.5) / (count - 1) - 1
-        if (u / 0.61) ** 2 + ((inside + 1) / 1.24) ** 2 < 1:
-            face.material_index = 1
-    textile_uv(obj, count, sections, 3.9, 0.95)
-    return obj, [sum(points[start:start + sections], Vector()) / sections for start in (0, (count-1)*sections)]
-
-
-def cup_profile(center, side, angle, span, offset):
-    # A gently pointed back shoulder makes room for the swept ear tip.
-    tip = max(0, cos(angle - 0.34)) ** 10
-    z = (sin(angle) * 0.385 + tip * 0.045) * span
-    y = (cos(angle) * 0.330 + tip * 0.053) * span + z * 0.19
-    return center + Vector((side * (offset + 0.44 * y), y, z))
-
-
-def ear_cushion(name, center, side, surfaces, material, mesh_object):
-    """A continuous pillow with a solid rolled edge and an ear-shaped recess."""
-    count, sections = 112, 20
-    profiles, contact = [], []
-    axis = Vector((side, 0, 0))
-    for i in range(count):
-        angle = i * tau / count
-        for j in range(sections):
-            turn = j * tau / sections
-            profile = cup_profile(center, side, angle, 0.790 + 0.193 * cos(turn), 0.016)
-            y, z = profile.y, profile.z
-            projected = radial_point(Vector((0, y, z)), axis, surfaces, 0.019)
-            outside = profile.x * side
-            inside = max(outside - 0.27, projected.x * side if projected else 0)
-            profiles.append(profile)
-            contact.append(min(outside - 0.021, inside))
-    # Cushion foam bridges the small folds where a lateral ray suddenly moves
-    # from the lobe to the scalp. Smooth the contact before rounding the edge.
-    for _ in range(13):
-        next_contact = []
-        for i in range(count):
-            for j in range(sections):
-                k = i * sections + j
-                neighbors = [((i-1)%count)*sections+j, ((i+1)%count)*sections+j,
-                             i*sections+(j-1)%sections, i*sections+(j+1)%sections]
-                average = sum(contact[n] for n in neighbors) / len(neighbors)
-                next_contact.append(max(contact[k], contact[k] * 0.45 + average * 0.55))
-        contact = next_contact
-    points = []
-    for i, profile in enumerate(profiles):
-        outside = profile.x * side
-        inside = min(outside - 0.021, contact[i])
-        fullness = 0.50 + 0.50 * sin((i % sections) * tau / sections)
-        points.append(Vector((side * (inside + (outside - inside) * fullness), profile.y, profile.z)))
-    faces = [(i*sections+j, i*sections+(j+1)%sections, ((i+1)%count)*sections+(j+1)%sections, ((i+1)%count)*sections+j)
-             for i in range(count) for j in range(sections)]
-    if side > 0:
-        faces = [tuple(reversed(face)) for face in faces]
-    points = raise_contact_vertices(points, faces, surfaces, lambda _: Vector((side, 0, 0)), name, step=0.009)
-    obj = mesh_object(name, points, faces, material)
-    textile_uv(obj, count, sections, 1.94, 0.58, closed=True)
-    return obj
-
-
-def headphone_cup(name, center, side, coating, seam_mat, mesh_object, tube):
-    """A satin cup with a soft perimeter radius and recessed join."""
-    count = 72
-    angles = [i * tau / count for i in range(count)]
-    outline = ((0.665, -0.018), (0.89, -0.014), (0.961, 0.003), (0.989, 0.030),
-               (0.968, 0.070), (0.915, 0.104), (0.815, 0.124), (0.65, 0.138), (0.34, 0.152))
-    points = [cup_profile(center, side, a, size, depth) for size, depth in outline for a in angles]
+    for radius, depth in lower:
+        for angle in angles:
+            p = cut(angle, radius, depth)
+            hit = radial_point(Vector((p.x, 0.43, p.z)), axis, surfaces, 0.009)
+            if hit is not None:
+                p.y = min(p.y, hit.y)
+            points.append(p)
+    outline = [(0.99, 0.012), (1.0, 0.027), (0.94, 0.045), (0.71, 0.062), (0.28, 0.071)]
+    points.extend(cut(angle, radius, depth) for radius, depth in outline for angle in angles)
+    count = len(angles)
+    end = count * (len(lower) + len(outline) - 1)
     faces = [tuple(reversed(range(count)))]
-    faces.extend((i*count+j, i*count+(j+1)%count, (i+1)*count+(j+1)%count, (i+1)*count+j)
-                 for i in range(len(outline)-1) for j in range(count))
-    end = (len(outline) - 1) * count
+    faces.extend((i + j, i + (j + 1) % count, i + count + (j + 1) % count, i + count + j)
+                 for i in range(0, end, count) for j in range(count))
     faces.append(tuple(range(end, end + count)))
     if side < 0:
         faces = [tuple(reversed(face)) for face in faces]
-    shell = mesh_object(name, points, faces, coating)
-    uv = shell.data.uv_layers.new(name="UVMap")
-    for loop in shell.data.loops:
-        _, y, z = points[loop.vertex_index] - center
-        uv.data[loop.index].uv = (0.5 + y / 0.84, 0.5 + z / 0.84)
-    seam = tube(name + "Seam", [cup_profile(center, side, a, 0.940, 0.020) for a in angles],
-                0.010, segs=10, mat=seam_mat, closed=True)
-    return [shell, seam]
+    suffix = 'L' if side > 0 else 'R'
+    name = "Y2KPod" + suffix
+    points = raise_contact_vertices(points, faces, surfaces, lambda _: axis, name)
+    pod = mesh(name + "Shell", points, faces, rubber)
+    pod.data.materials.append(metal)
+    pod.data.materials.append(casing)
+    for face in pod.data.polygons:
+        if face.index > 1 + count * (len(lower) - 1):
+            face.material_index = 2 if face.index > 1 + count * len(lower) else 1
+
+    # The stem follows the outer lobe, leaving the piercing below and inboard.
+    root = cut(-0.87, 0.56, 0.047)
+    low = root + Vector((side * 0.073, -0.028, -0.166))
+    stem = [root, root.lerp(low, 0.35), root.lerp(low, 0.80), low]
+    stem_mesh = tube(name + "Stem", stem, lambda t: 0.025 - 0.010 * t, segs=16, mat=metal)
+    cap = bead(name + "Mic", low, (0.015, 0.014, 0.014), rubber)
+    vent_start = cut(0.15, 0.31, 0.072)
+    vent_end = cut(0.62, 0.57, 0.067)
+    vent = tube(name + "Vent", [vent_start, vent_start.lerp(vent_end, 0.5), vent_end], 0.007,
+                segs=10, mat=rubber)
+    return [pod, stem_mesh, cap, vent]

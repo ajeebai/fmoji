@@ -17,6 +17,41 @@ def solid_panel(name, center, outline, thickness, material, mesh, tube):
     return [fill, edge]
 
 
+def wind_up_key(surfaces, radial_point, clear, material, mesh, tube, bead):
+    """Clockwork spindle on a shallow leather gasket fitted to the rear scalp."""
+    axis = Vector((0, 1, 0))
+    anchor = Vector((0, 0, 16.93))
+    count = 40
+    angles = [i * math.tau / count for i in range(count)]
+    seats = [anchor + Vector((0.115 * math.cos(a), 0, 0.092 * math.sin(a))) for a in angles]
+    inner = [radial_point(point, axis, surfaces, 0.012) for point in [*seats, anchor]]
+    collar_depth = max(point.y for point in inner) + 0.040
+    outer = [Vector((point.x, collar_depth, point.z)) for point in seats]
+    faces = [tuple(reversed(range(count, 2 * count)))]
+    faces.extend((i, i + count, (i + 1) % count + count, (i + 1) % count) for i in range(count))
+    faces.extend((2 * count, i, (i + 1) % count) for i in range(count))
+    points = clear(inner[:-1] + outer + inner[-1:], faces, surfaces, lambda _: axis, "Wind-up key seat")
+    rubber = material("AccWindKeyGasket", (0.062, 0.037, 0.038), rough=0.77, metal=0, coat=0.02)
+    bronze = material("AccWindKeyCollar", (0.32, 0.18, 0.079), rough=0.33, metal=0.78, coat=0.20)
+    brass = material("AccWindKeyBrass", (0.485, 0.262, 0.089), rough=0.25, metal=0.83, coat=0.43)
+    seat = Vector((anchor.x, collar_depth, anchor.z))
+    pivot = seat + axis * 0.193
+    fixed = [
+        mesh("WindUpKeySeat", points, faces, rubber),
+        bead("WindUpKeyCollar", seat, (0.084, 0.043, 0.075), bronze),
+        tube("WindUpKeySpindle", [seat, pivot], 0.043, segs=18, mat=bronze),
+    ]
+    moving = [bead("WindUpKeyHub", pivot, (0.090, 0.048, 0.083), brass)]
+    for side in (-1, 1):
+        points = []
+        for a in angles:
+            x = side * (0.148 + 0.104 * math.cos(a))
+            height = 0.085 + 0.024 * math.cos(a)
+            points.append(pivot + Vector((x, 0.012 * math.sin(a), height * math.sin(a))))
+        moving.append(tube(f"WindUpKeyBow_{side}", points, 0.034, segs=14, mat=brass, closed=True))
+    return fixed, moving, pivot
+
+
 def make_headwear(items, seat_y, surface, surfaces, raise_contact, material, mesh, tube, bead, join, rgb):
     """Each keepsake has a compact fitted underside hidden by its own silhouette."""
     for item in items:

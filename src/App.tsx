@@ -33,6 +33,7 @@ import { buildBackdropCss } from './utils/color'
 import { triggerDownload } from './utils/exportStudio'
 import { type LookSnapshot, NEUTRAL_HEAD, readStudio, watchNamedLooks, writeCurrentLook, writeNamedLook } from './utils/savedLooks'
 import { useFaceTracker } from './hooks/useFaceTracker'
+import { useServiceBell } from './hooks/useServiceBell'
 import { MemojiScene } from './components/MemojiScene'
 import type { SpeechDrive } from './speech/visemes'
 import { CategoryId, CustomizerPanel } from './components/CustomizerPanel'
@@ -78,6 +79,7 @@ export default function App() {
   const toastTimer = useRef<number | null>(null)
   const tracker = useFaceTracker()
   const speechRef = useRef<SpeechDrive | null>(null)
+  const bell = useServiceBell(config.serviceBell)
 
   const [wardrobeThumbnails, setWardrobeThumbnails] = useState<Record<string, string>>({})
   const storeWardrobeThumbnail = useCallback((key: string, image: string) => {
@@ -133,7 +135,26 @@ export default function App() {
 
   const handleChangeConfig = useCallback((patch: Partial<MemojiConfig>) => {
     setConfig((prev) => ({ ...prev, ...patch, ...LOCKED_SKIN, bgMode: 'studio' }))
+    if (patch.headwear === 'windUpKey') {
+      setCameraView('back')
+      setCameraViewTrigger((count) => count + 1)
+    }
   }, [])
+
+  const handleRingBell = () => {
+    speechRef.current?.stop()
+    if (tracker.isActive || tracker.isLoading) tracker.stop()
+    bell.ring()
+  }
+
+  const handleBlowBubble = () => {
+    bell.stop()
+    if (tracker.isActive || tracker.isLoading) tracker.stop()
+    setActivePresetId('custom')
+    setPresetTriggerCount((count) => count + 1)
+    setManualShapes({ cheekPuff: 1, mouthPucker: 0.74, mouthFunnel: 0.10, browOuterUpLeft: 0.24 })
+    setManualHead({ ...NEUTRAL_HEAD, yaw: 0.10, roll: -0.035, gazeX: -0.14, gazeY: -0.18 })
+  }
 
   const handleSelectPreset = useCallback(
     (presetId: string) => {
@@ -303,9 +324,10 @@ export default function App() {
       tracker.stop()
     } else {
       speechRef.current?.stop()
+      bell.stop()
       tracker.start()
     }
-  }, [tracker])
+  }, [tracker, bell.stop])
 
   const handleSelectCameraView = useCallback((view: CameraAnglePreset) => {
     setCameraView(view)
@@ -395,6 +417,8 @@ export default function App() {
           cameraViewTrigger={cameraViewTrigger}
           isLive={tracker.status === 'tracking'}
           speechRef={speechRef}
+          bellPerformanceRef={bell.performanceRef}
+          onRingBell={bell.ready && !igPreview ? handleRingBell : undefined}
           liveShapesRef={tracker.liveShapesRef}
           liveHeadRef={tracker.liveHeadRef}
           selectedTattooId={selectedTattooId}
@@ -739,7 +763,11 @@ export default function App() {
         onUndoTattoo={handleUndoTattoo}
         canUndoTattoo={tattooHistory.length > 0}
         speechRef={speechRef}
+        onRingBell={bell.ready ? handleRingBell : undefined}
+        bellError={bell.error}
+        onPuff={handleBlowBubble}
         onSpeechAudition={() => {
+          bell.stop()
           if (tracker.isActive || tracker.isLoading) tracker.stop()
         }}
         drawerRef={drawerRef}
