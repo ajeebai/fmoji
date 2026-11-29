@@ -1,5 +1,5 @@
 import { EYEWEAR, HEADWEAR, JEWELRY } from '../wardrobeCatalog'
-import { MAKEUP, LIGHT_OPTIONS } from '../styleCatalog'
+import { LIGHT_OPTIONS } from '../styleCatalog'
 import { DEFAULT_CONFIG, EXPRESSION_PRESETS, UNIVERSAL_TATTOO_META } from '../presets'
 import type { BlendshapeMap, CameraAnglePreset, HeadTransform, MemojiConfig, TattooStamp } from '../types'
 import { TATTOO_CAPACITY } from './faceArtCanvas'
@@ -93,9 +93,6 @@ function readLook(value: unknown): LookSnapshot {
   return {
     config: {
       ...DEFAULT_CONFIG,
-      makeup: choice(config.makeup, MAKEUP.map(({ id }) => id), 'none'),
-      makeupColor: color(config.makeupColor, DEFAULT_CONFIG.makeupColor),
-      lipGloss: number(config.lipGloss, DEFAULT_CONFIG.lipGloss, 0, 1),
       tattoos: readTattoos(config.tattoos),
       tattooColor: color(config.tattooColor, DEFAULT_CONFIG.tattooColor),
       eyewear: choice(config.eyewear, EYEWEAR.map(({ id }) => id), 'none'),

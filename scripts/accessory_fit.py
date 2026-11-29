@@ -75,7 +75,9 @@ def seat_temple_arms(parts, offsets, scenarios, anchor):
         side = 1.0 if points[0].x > 0.0 else -1.0
         outward = Vector((side, 0.0, 0.0))
         lifts = {max(near, lift) for lift in offsets.values()}
-        factors = [max(0.0, min(1.0, (p.y + 1.09) / 0.71)) for p in points]
+        section = arm.get("templeSection", 1)
+        stations = [sum((p.y for p in points[i:i + section])) / section for i in range(0, len(points), section)]
+        factors = [max(0.0, min(1.0, (stations[i // section] + 1.09) / 0.71)) for i in range(len(points))]
         factors = [t * t * (3 - 2 * t) for t in factors]
         for p, factor in zip(points, factors):
             p.y += near * factor
@@ -98,11 +100,13 @@ def seat_temple_arms(parts, offsets, scenarios, anchor):
                             shifts[i] = max(shifts[i], (hit - point).dot(outward) + 0.018)
             if max(shifts) < 0.0002:
                 break
-            for face in faces:
-                correction = max(shifts[i] for i in face) * 0.45
-                for i in face:
-                    shifts[i] = max(shifts[i], correction)
-            points = [p + outward * amount for p, amount in zip(points, shifts)]
+            # Move whole cross-sections with a smooth falloff along the arm.
+            # Correcting vertices independently can introduce angular dents.
+            section_shifts = [max(shifts[i:i + section]) for i in range(0, len(points), section)]
+            smooth_shifts = [max(section_shifts[j] * (1 - ((i-j) / 7)**2) ** 2
+                                 for j in range(max(0, i-6), min(len(stations), i+7)))
+                             for i in range(len(stations))]
+            points = [p + outward * smooth_shifts[i // section] for i, p in enumerate(points)]
 
         for pose, weights, layers in scenarios:
             transform = placement(anchor, weights)
@@ -113,6 +117,8 @@ def seat_temple_arms(parts, offsets, scenarios, anchor):
             vertex.co = inverse @ point
         arm.data.update()
         wear_reach(arm, factors, extra)
+        if "templeSection" in arm:
+            del arm["templeSection"]
 
 
 def fit_frames(groups, face, face_details, anchors):

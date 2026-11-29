@@ -1,12 +1,11 @@
 import type { HEADWEAR, EYEWEAR, JEWELRY } from './wardrobeCatalog'
-import type { LIGHT_OPTIONS, MAKEUP } from './styleCatalog'
+import type { LIGHT_OPTIONS } from './styleCatalog'
 
 export type SkinFinish = 'porcelain' | 'clay' | 'glossy' | 'chrome'
 export type EyewearType = typeof EYEWEAR[number]['id']
 export type HeadwearType = typeof HEADWEAR[number]['id']
 export type EarringType = typeof JEWELRY[number]['id']
 export type HardwareFinish = 'gold' | 'silver' | 'gunmetal'
-export type MakeupStyle = typeof MAKEUP[number]['id']
 
 export type UniversalTattooKind =
   | 'star'
@@ -70,11 +69,7 @@ export interface MemojiConfig {
   skinFinish: SkinFinish
   skinNormalScale: number
   skinNormalSize: number
-  blushIntensity: number
   sssStrength: number
-  makeup: MakeupStyle
-  makeupColor: string
-  lipGloss: number
   tattoos: TattooStamp[]
   tattooColor: string
   eyewear: EyewearType

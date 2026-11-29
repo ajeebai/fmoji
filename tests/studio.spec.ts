@@ -230,9 +230,23 @@ test('visual regressions for the face, rear beanie and Instagram export', async 
   }
   await choosePose(page, 'Neutral', 0)
   await expect(page).toHaveScreenshot('neutral.png', screenshots)
+  const tongueReach = () => page.evaluate(() => {
+    const tip = (name: string) => {
+      const mesh = window.studioTest.scene.getObjectByName(name) as Mesh
+      const point = mesh.position.clone()
+      let front = -Infinity
+      for (let i = 0; i < mesh.geometry.attributes.position.count; i++) {
+        front = Math.max(front, mesh.getVertexPosition(i, point).z)
+      }
+      return front
+    }
+    return tip('Tongue') - tip('TeethLower')
+  })
   await choosePose(page, 'Laugh', 0.86)
+  await expect.poll(tongueReach).toBeLessThan(0)
   await expect(page).toHaveScreenshot('laugh.png', screenshots)
   await choosePose(page, 'Cheeky', 0.66)
+  await expect.poll(tongueReach).toBeGreaterThan(0.16)
   await expect(page).toHaveScreenshot('cheeky.png', screenshots)
   await choosePose(page, 'Neutral', 0)
   await page.getByRole('button', { name: 'Headwear', exact: true }).click()
@@ -250,8 +264,8 @@ test('visual regressions for the face, rear beanie and Instagram export', async 
     orbit.update()
   })
   await expect(page).toHaveScreenshot('beanie-crest-seam.png', screenshots)
-  await page.getByRole('button', { name: 'Watch Cap', exact: true }).click()
-  await expect(page).toHaveScreenshot('watch-cap-crest-seam.png', screenshots)
+  await page.getByRole('button', { name: 'Sailor Cap', exact: true }).click()
+  await expect(page).toHaveScreenshot('sailor-cap-crest-seam.png', screenshots)
   await backgrounds.getByRole('button', { name: 'Studio White', exact: true }).click()
   await page.evaluate(() => {
     const orbit = window.studioTest.get().controls as unknown as import('three-stdlib').OrbitControls
@@ -388,7 +402,10 @@ test('crafted accessories layer and the knit binding can be recolored', async ({
   const bareHead = await readHeadShape()
   await page.getByRole('button', { name: 'Headwear', exact: true }).click()
   await page.getByRole('button', { name: 'Knit Beanie', exact: true }).click()
-  await page.getByLabel('Knit binding').fill('#65729c')
+  await page.getByRole('button', { name: 'Knit binding', exact: true }).click()
+  await page.getByRole('textbox', { name: 'Knit binding hex' }).fill('#65729c')
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('dialog', { name: 'Knit binding' })).toBeHidden()
   await page.waitForFunction(() => {
     const { scene } = window.studioTest
     let trim = ''
@@ -472,7 +489,9 @@ test('speech follows audio time, including closures, lip contact, seeking and st
 test('the expanded wardrobe equips real catalog pieces and separates a face tap from orbit drag', async ({ page }) => {
   await instrumentScene(page)
   await page.addInitScript(() => {
-    localStorage.setItem('fetumoji.studio', JSON.stringify({ version: 1, current: { config: { headwear: 'bucketHat', lighting: 'noir' } } }))
+    localStorage.setItem('fetumoji.studio', JSON.stringify({ version: 1, current: { config: {
+      headwear: 'bucketHat', lighting: 'noir', makeup: 'cyberChrome', makeupColor: '#00ffff', lipGloss: 1,
+    } } }))
   })
   await page.goto('/')
   await waitForModel(page)
@@ -481,20 +500,36 @@ test('the expanded wardrobe equips real catalog pieces and separates a face tap 
   const wardrobe = page.getByRole('region', { name: 'Wardrobe' })
   await expect(wardrobe.getByRole('button', { name: 'Felt Beret' })).toHaveAttribute('aria-pressed', 'true')
   await expect(wardrobe.getByRole('button', { name: 'Bucket Hat' })).toHaveCount(0)
-  const savedLighting = () => page.evaluate(() => JSON.parse(localStorage.getItem('fetumoji.studio')!).current.config.lighting)
+  await expect(pick('Makeup')).toHaveCount(0)
+  const savedConfig = () => page.evaluate(() => JSON.parse(localStorage.getItem('fetumoji.studio')!).current.config)
+  const savedLighting = async () => (await savedConfig()).lighting
   await expect.poll(savedLighting).toBe('apple')
+  expect(await savedConfig()).not.toHaveProperty('makeup')
+  expect(await savedConfig()).not.toHaveProperty('lipGloss')
   await pick('Outfits').click()
   for (const [outfit, light] of [['Y2K Cyber', 'skylight'], ['Moon Radio', 'skylight'], ['After Hours', 'softbox']]) {
     await pick(outfit).click()
     await expect.poll(savedLighting).toBe(light)
   }
   await pick('Reset').click()
-  for (const [category, count] of [['Outfits', 16], ['Headwear', 16], ['Eyewear', 19], ['Jewelry', 18], ['Makeup', 16]] as const) {
+  for (const [category, count] of [['Outfits', 18], ['Headwear', 18], ['Eyewear', 20], ['Jewelry', 21]] as const) {
     await pick(category).click()
     await expect(page.locator('.studio-wardrobe-body .studio-tile')).toHaveCount(count)
   }
 
   await pick('Headwear').click()
+  await pick('Paper Ferry').click()
+  await page.waitForFunction(() => window.studioTest.scene.getObjectByName('Acc_PaperBoat')?.visible)
+  await pick('Halo').click()
+  await page.waitForFunction(() => {
+    const halo = window.studioTest.scene.getObjectByName('Acc_Halo')
+    return halo?.visible && halo.children.length === 1 && halo.children[0].name === 'SculptedHalo'
+  })
+  await pick('Court Visor').click()
+  await page.waitForFunction(() => {
+    const { scene } = window.studioTest
+    return scene.getObjectByName('Acc_CourtCap')?.visible && scene.getObjectByName('Acc_CourtCapFelt')?.userData.openCrown
+  })
   await pick('Rally Cap').click()
   await pick('Eyewear').click()
   await pick('Catline').click()
@@ -513,7 +548,14 @@ test('the expanded wardrobe equips real catalog pieces and separates a face tap 
   await page.getByTitle('Add Wing tattoo', { exact: true }).click()
   await pick('Face').click()
   await expect(wardrobe.getByRole('slider')).toHaveCount(18)
-  await expect(wardrobe.getByRole('group', { name: 'Background colors' }).getByRole('button')).toHaveCount(21)
+  await expect(wardrobe.getByRole('group', { name: 'Background colors' }).getByRole('button')).toHaveCount(22)
+  await pick('Background color').click()
+  const picker = page.getByRole('dialog', { name: 'Background color' })
+  await picker.getByRole('slider', { name: 'Hue' }).fill('90')
+  await picker.getByRole('textbox', { name: 'Background color hex' }).fill('#d4ebec')
+  await expect.poll(async () => (await savedConfig()).bgColor).toBe('#d4ebec')
+  await page.keyboard.press('Escape')
+  await expect(picker).toBeHidden()
 
   await pick('Reset').click()
   await chooseView(page, 'Front')
@@ -536,6 +578,55 @@ test('the expanded wardrobe equips real catalog pieces and separates a face tap 
   await pick('Export').click()
   await expect(page.locator('#instagram-pfp-frame')).toBeVisible()
   await expect(pick('Save 1080px')).toBeVisible()
+})
+
+test('earring charms swing from independent mounts and come to rest', async ({ page }) => {
+  await instrumentScene(page)
+  await page.goto('/')
+  await waitForModel(page)
+  const pick = (label: string) => page.getByRole('button', { name: label, exact: true })
+  await pick('Jewelry').click()
+  await pick('Lost Keys').click()
+  await page.waitForFunction(() => window.studioTest.scene.getObjectByName('Acc_LostKeys')?.visible)
+  await pick('Smirk').click()
+  await page.waitForFunction(() => {
+    const { scene } = window.studioTest
+    const left = scene.getObjectByName('Acc_LostKeysSwing_L')
+    const right = scene.getObjectByName('Acc_LostKeysSwing_R')
+    return left && right && Math.abs(left.rotation.x - right.rotation.x) > 0.012 &&
+      Math.abs(left.rotation.z) > 0.006 && Math.abs(right.rotation.z) > 0.006
+  })
+  await pick('Neutral').click()
+  await page.waitForFunction(() => ['L', 'R'].every(side => {
+    const pivot = window.studioTest.scene.getObjectByName(`Acc_LostKeysSwing_${side}`)
+    return pivot && Math.abs(pivot.rotation.x) < 0.005 && Math.abs(pivot.rotation.z) < 0.005
+  }))
+  await pick('Gold Studs').click()
+  await page.waitForFunction(() => {
+    const { scene } = window.studioTest
+    const studs = scene.getObjectByName('Acc_EarStuds')
+    return studs?.visible && !studs.children.some(part => part.userData.pendulum)
+  })
+})
+
+test('cheek color follows expression presets and custom face controls', async ({ page }) => {
+  await instrumentScene(page)
+  await page.goto('/')
+  await waitForModel(page)
+  const blush = () => page.evaluate(() => {
+    const { scene, gl } = window.studioTest
+    const skin = scene.getObjectByName('FetumojiHead_1') as Mesh
+    return gl.properties.get(skin.material).uniforms.uDollBlush.value as number
+  })
+  await expect.poll(blush).toBeLessThan(0.05)
+  await choosePose(page, 'Laugh', 0.86)
+  await expect.poll(blush).toBeGreaterThan(0.95)
+  await choosePose(page, 'Neutral', 0)
+  await expect.poll(blush).toBeLessThan(0.05)
+  await page.getByRole('button', { name: 'Face', exact: true }).click()
+  await page.getByRole('slider', { name: 'Smile', exact: true }).fill('0.52')
+  await expect.poll(blush).toBeGreaterThan(0.35)
+  await expect.poll(blush).toBeLessThan(0.65)
 })
 
 test('tattoo outlines follow the pointer across mirrored stamps and clear off the skin', async ({ page }) => {

@@ -1,5 +1,5 @@
 import { EYEWEAR, HEADWEAR, JEWELRY } from './wardrobeCatalog'
-import { MAKEUP, LIGHT_OPTIONS } from './styleCatalog'
+import { LIGHT_OPTIONS } from './styleCatalog'
 import {
   ExpressionPreset,
   MemojiConfig,
@@ -12,7 +12,6 @@ import {
 export const LOCKED_SKIN = {
   skinColor: '#f5f6fa',
   skinFinish: 'porcelain',
-  blushIntensity: 0.4,
   sssStrength: 0.55,
   skinNormalScale: 0.6,
   skinNormalSize: 1,
@@ -71,9 +70,6 @@ export function createTattooStamp(
 
 export const DEFAULT_CONFIG: MemojiConfig = {
   ...LOCKED_SKIN,
-  makeup: 'none',
-  makeupColor: '#ff3b5c',
-  lipGloss: 0.55,
   tattoos: [],
   tattooColor: '#1d1d1f',
   eyewear: 'none',
@@ -95,7 +91,7 @@ export const DEFAULT_CONFIG: MemojiConfig = {
 export const BG_SWATCHES = [
   { name: 'Studio White', color: '#f2f3f7' },
   { name: 'Sky Cloud', color: '#dbeafe' },
-  { name: 'Warm Peach', color: '#ffe6d5' },
+  { name: 'Apricot', color: '#fbc19b' },
   { name: 'Lavender Mist', color: '#ede9fe' },
   { name: 'Mint Pop', color: '#d1fae5' },
   { name: 'Butter', color: '#fef3c7' },
@@ -105,13 +101,13 @@ export const BG_SWATCHES = [
   { name: 'Rose Pink', color: '#ff375f' },
   { name: 'Midnight', color: '#141826' },
   { name: 'Paper', color: '#e8decf' },
-  { name: 'Clay', color: '#c58974' },
-  { name: 'Brick', color: '#814447' },
+  { name: 'Clay', color: '#c78267' },
+  { name: 'Brick', color: '#823333' },
   { name: 'Oat', color: '#c6b497' },
   { name: 'Matcha', color: '#92a577' },
-  { name: 'Pine', color: '#314a43' },
-  { name: 'Ice Blue', color: '#b4ccd7' },
-  { name: 'Ink', color: '#333d5d' },
+  { name: 'Pine', color: '#285238' },
+  { name: 'Glacier', color: '#7abfcf' },
+  { name: 'Marigold', color: '#eab33b' },
   { name: 'Plum', color: '#66516f' },
   { name: 'Petal', color: '#e5b5c1' },
 ]
@@ -125,17 +121,6 @@ export const ACCENT_SWATCHES = [
   { name: 'Purple', color: '#af52de' },
   { name: 'Mint', color: '#30d158' },
   { name: 'Denim', color: '#3b5b8c' },
-]
-
-export const MAKEUP_SWATCHES = [
-  { name: 'Editorial Coral', color: '#ff3b5c' },
-  { name: 'Rose Petal', color: '#f472b6' },
-  { name: 'Electric Cyan', color: '#06b6d4' },
-  { name: 'Lilac Haze', color: '#a855f7' },
-  { name: 'Sunset Peach', color: '#fb923c' },
-  { name: 'Berry Noir', color: '#7f1d1d' },
-  { name: 'Chrome Silver', color: '#cbd5e1' },
-  { name: 'Gold Leaf', color: '#f5b82e' },
 ]
 
 export const TATTOO_SWATCHES = [
@@ -158,17 +143,15 @@ export const STYLE_VIBES: StyleVibe[] = [
   },
   {
     id: 'editorial',
-    label: 'Editorial',
+    label: 'Halo Editorial',
     emoji: '🪩',
     presetId: 'smirk',
     patch: {
       ...LOCKED_SKIN,
-      lipGloss: 0.95,
-      makeup: 'editorialWing',
-      makeupColor: '#ff3b5c',
       tattoos: [],
       faceGems: true,
-      headwear: 'none',
+      headwear: 'halo',
+      headwearColor: '#ffe29c',
       earrings: 'discs',
       bgMode: 'studio',
       bgColor: '#0e4a66',
@@ -182,9 +165,6 @@ export const STYLE_VIBES: StyleVibe[] = [
     presetId: 'happy',
     patch: {
       ...LOCKED_SKIN,
-      lipGloss: 0.55,
-      makeup: 'softGlam',
-      makeupColor: '#fb923c',
       tattoos: [
         {
           id: 'vibe_cozy_freckles',
@@ -214,9 +194,6 @@ export const STYLE_VIBES: StyleVibe[] = [
     presetId: 'tongue',
     patch: {
       ...LOCKED_SKIN,
-      lipGloss: 0.85,
-      makeup: 'cyberChrome',
-      makeupColor: '#06b6d4',
       tattoos: [
         {
           id: 'vibe_cyber_sigil',
@@ -257,8 +234,6 @@ export const STYLE_VIBES: StyleVibe[] = [
     presetId: 'wink',
     patch: {
       ...LOCKED_SKIN,
-      lipGloss: 0.4,
-      makeup: 'none',
       tattoos: [
         {
           id: 'vibe_street_bolt',
@@ -274,9 +249,9 @@ export const STYLE_VIBES: StyleVibe[] = [
       tattooColor: '#1d1d1f',
       eyewear: 'shades',
       eyewearColor: '#1d1d1f',
-      headwear: 'feltBeret',
-      headwearColor: '#3b5b8c',
-      earrings: 'studs',
+      headwear: 'watchCap',
+      headwearColor: '#f1e5cd',
+      earrings: 'hoopsRings',
       bgMode: 'studio',
       bgColor: '#dbeafe',
       lighting: 'apple',
@@ -289,9 +264,6 @@ export const STYLE_VIBES: StyleVibe[] = [
     presetId: 'hyped',
     patch: {
       ...LOCKED_SKIN,
-      lipGloss: 0.9,
-      makeup: 'dollBlush',
-      makeupColor: '#f472b6',
       tattoos: [
         {
           id: 'vibe_kawaii_heart',
@@ -316,44 +288,53 @@ export const STYLE_VIBES: StyleVibe[] = [
   },
   { id: 'sundayMarket', label: 'Sunday Market', emoji: '🥐', presetId: 'smirk', patch: {
     headwear: 'feltBeret', headwearColor: '#64475f', eyewear: 'panto', eyewearColor: '#31554c',
-    earrings: 'pearlDrop', makeup: 'watercolor', makeupColor: '#dc826f', lighting: 'softbox', bgColor: '#eee3dd',
+    earrings: 'pearlDrop', lighting: 'softbox', bgColor: '#eee3dd',
   } },
   { id: 'trackClub', label: 'Track Club', emoji: '🎾', presetId: 'happy', patch: {
     headwear: 'courtCap', headwearColor: '#849c78', eyewear: 'oval', eyewearColor: '#46394b',
-    makeup: 'sunburn', makeupColor: '#e47f54', lighting: 'skylight', bgColor: '#dde5d2',
+    lighting: 'skylight', bgColor: '#dde5d2',
   } },
   { id: 'moonRadio', label: 'Moon Radio', emoji: '📡', presetId: 'sleepy', patch: {
-    headwear: 'nightCap', headwearColor: '#4a457a', earrings: 'moonDrop', makeup: 'innerGlow',
-    makeupColor: '#dfc2f8', lighting: 'skylight', bgColor: '#383d64',
+    headwear: 'nightCap', headwearColor: '#4a457a', earrings: 'moonDrop',
+    lighting: 'skylight', bgColor: '#383d64',
   } },
-  { id: 'roseVinyl', label: 'Rose Vinyl', emoji: '🌹', presetId: 'cheeky', patch: {
-    headwear: 'petalCap', headwearColor: '#935773', eyewear: 'catline', eyewearColor: '#542a3a',
-    earrings: 'ribbonDrop', makeup: 'ombréLip', makeupColor: '#ae375c', lighting: 'pearlescent', bgColor: '#e6a5ae',
+  { id: 'roseVinyl', label: 'Rose Vinyl', emoji: '🌹', presetId: 'tongue', patch: {
+    headwear: 'petalCap', headwearColor: '#d780a0', eyewear: 'catline', eyewearColor: '#542a3a',
+    earrings: 'ribbonDrop', lighting: 'pearlescent', bgColor: '#e6a5ae',
   } },
   { id: 'arcadeShift', label: 'Arcade Shift', emoji: '🕹️', presetId: 'hyped', patch: {
-    eyewear: 'arcade', eyewearColor: '#673781', earrings: 'orbitStud', makeup: 'electricTears',
-    makeupColor: '#70d6cd', lighting: 'mint', bgColor: '#442e64',
+    headwear: 'rallyCap', headwearColor: '#9d3236',
+    eyewear: 'arcade', eyewearColor: '#673781', earrings: 'orbitStud',
+    lighting: 'mint', bgColor: '#442e64',
   } },
   { id: 'forestPost', label: 'Forest Post', emoji: '🌿', presetId: 'neutral', patch: {
-    headwear: 'alpineHat', headwearColor: '#465343', eyewear: 'hexWire', eyewearColor: '#b7986a',
-    earrings: 'chimeDrop', makeup: 'sunburn', makeupColor: '#bc6043', lighting: 'canopy', bgColor: '#98ae87',
+    headwear: 'alpineHat', headwearColor: '#936936', eyewear: 'hexWire', eyewearColor: '#b7986a',
+    earrings: 'chimeDrop', lighting: 'canopy', bgColor: '#98ae87',
   } },
   { id: 'littleParade', label: 'Little Parade', emoji: '🎺', presetId: 'laugh', patch: {
-    headwear: 'paradeHat', headwearColor: '#433346', earrings: 'decoFan', makeup: 'graphicLiner',
-    makeupColor: '#be7457', lighting: 'warm', bgColor: '#e0aa70',
+    headwear: 'paradeHat', headwearColor: '#372441', earrings: 'decoFan',
+    lighting: 'warm', bgColor: '#e0aa70',
   } },
-  { id: 'harborFog', label: 'Harbor Fog', emoji: '⚓', presetId: 'sus', patch: {
-    headwear: 'dockCap', headwearColor: '#466370', eyewear: 'orbit', eyewearColor: '#527588',
+  { id: 'harborFog', label: 'Airmail', emoji: '✈', presetId: 'sus', patch: {
+    headwear: 'dockCap', headwearColor: '#88472f', eyewear: 'orbit', eyewearColor: '#527588',
     earrings: 'safetyPin', hardwareFinish: 'silver', lighting: 'mint', bgColor: '#c6d6d3',
   } },
   { id: 'afterHours', label: 'After Hours', emoji: '🌃', presetId: 'smirk', patch: {
     headwear: 'newsboy', headwearColor: '#614e4d', eyewear: 'twinRail', eyewearColor: '#956642',
-    earrings: 'onyxStud', hardwareFinish: 'gunmetal', makeup: 'bottomLash', makeupColor: '#3b213c',
+    earrings: 'onyxStud', hardwareFinish: 'gunmetal',
     lighting: 'softbox', bgColor: '#393044',
   } },
   { id: 'colorLab', label: 'Color Lab', emoji: '🎨', presetId: 'wink', patch: {
-    headwear: 'atelierCap', headwearColor: '#a85e49', eyewear: 'kite', eyewearColor: '#519298',
-    earrings: 'prismDrop', makeup: 'chromeStripe', makeupColor: '#b6d7ec', lighting: 'pearlescent', bgColor: '#e9d7ea',
+    headwear: 'atelierCap', headwearColor: '#ca583a', eyewear: 'kite', eyewearColor: '#519298',
+    earrings: 'prismDrop', lighting: 'pearlescent', bgColor: '#e9d7ea',
+  } },
+  { id: 'lowTide', label: 'Low Tide', emoji: '⛵', presetId: 'smirk', patch: {
+    headwear: 'paperBoat', headwearColor: '#fff0cf', earrings: 'rainCheck',
+    hardwareFinish: 'silver', lighting: 'skylight', bgColor: '#b7d5e3',
+  } },
+  { id: 'lunchBreak', label: 'Lunch Break', emoji: '🐟', presetId: 'wink', patch: {
+    headwear: 'sardineTin', headwearColor: '#3c8f80', eyewear: 'slideViewer', eyewearColor: '#51312d',
+    earrings: 'lostKeys', lighting: 'softbox', bgColor: '#f5ce9d',
   } },
 ]
 
@@ -605,7 +586,6 @@ export function generateRandomLook(): { config: MemojiConfig; presetId: string }
   const headwear = pick(HEADWEAR.map(({ id }) => id))
   const eyewear = pick(EYEWEAR.map(({ id }) => id))
   const earrings = pick(JEWELRY.map(({ id }) => id))
-  const makeup = pick(MAKEUP.map(({ id }) => id))
   const tattooColor = pick(TATTOO_SWATCHES.slice(0, 4)).color
   const tattoos: TattooStamp[] =
     Math.random() > 0.32
@@ -620,9 +600,6 @@ export function generateRandomLook(): { config: MemojiConfig; presetId: string }
     config: {
       ...DEFAULT_CONFIG,
       ...LOCKED_SKIN,
-      lipGloss: 0.45 + Math.random() * 0.5,
-      makeup,
-      makeupColor: pick(MAKEUP_SWATCHES).color,
       tattoos,
       tattooColor,
       eyewear,

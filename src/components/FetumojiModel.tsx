@@ -21,18 +21,15 @@ import {
   createMarblePearlTextures,
   deriveSkinMicroMapsFromNormal,
 } from '../utils/proceduralTextures'
-import {
-  createFaceArtMaps,
-  renderMakeupArt,
-} from '../utils/faceArtCanvas'
+import { createTattooAtlas } from '../utils/faceArtCanvas'
 import { createTattooUniforms, tattooShaderColor, tattooShaderUniforms } from '../utils/surfaceTattoos'
 import { useSurfaceTattoos } from '../hooks/useSurfaceTattoos'
 import { isSpeechChannel } from '../speech/visemes'
 import type { SpeechDrive } from '../speech/visemes'
 import { AnimeFxProps } from './AnimeFxProps'
 
-const HEAD_MODEL_URL = '/models/fetumoji_head.glb?v=20'
-export const ACCESSORIES_MODEL_URL = '/models/fetumoji_accessories.glb?v=24'
+const HEAD_MODEL_URL = '/models/fetumoji_head.glb?v=22'
+export const ACCESSORIES_MODEL_URL = '/models/fetumoji_accessories.glb?v=30'
 
 interface FetumojiModelProps {
   config: MemojiConfig
@@ -133,15 +130,8 @@ export function FetumojiModel({
   const blinkTimerRef = useRef(3.2)
   const blinkAmountRef = useRef(0)
 
-  // Makeup, surface finish and tattoo motif textures.
-  const faceArtMaps = useMemo(() => createFaceArtMaps(), [])
-  useEffect(() => {
-    return () => {
-      faceArtMaps.colorTex.dispose()
-      faceArtMaps.finishTex.dispose()
-      faceArtMaps.tattooTex.dispose()
-    }
-  }, [faceArtMaps])
+  const tattooAtlas = useMemo(createTattooAtlas, [])
+  useEffect(() => () => tattooAtlas.texture.dispose(), [tattooAtlas])
 
   // Derive realistic micro-roughness & micro-specular maps directly from `/textures/micro_normal.jpg`!
   const skinMicroMaps = useMemo(() => {
@@ -184,15 +174,13 @@ export function FetumojiModel({
 
   const tattooUniforms = useMemo(createTattooUniforms, [])
 
-  // Persistent GPU uniforms for surface finish, makeup and tattoos.
   const skinShaderUniforms = useRef({
     uSssStrength: { value: config.sssStrength },
     uSssTint: { value: new THREE.Color('#ff6b8b') },
     uLashCreaseBoost: { value: 0.0 },
     uMicroMix: { value: config.skinNormalScale },
-    uFaceArtMap: { value: faceArtMaps.colorTex },
-    uFaceFinishMap: { value: faceArtMaps.finishTex },
-    uTattooMap: { value: faceArtMaps.tattooTex },
+    uDollBlush: { value: 0 },
+    uTattooMap: { value: tattooAtlas.texture },
   })
 
   // Crisp 2nd-order damped spring states (pop into pose on change, then settle 100% still!)
@@ -202,9 +190,6 @@ export function FetumojiModel({
   const squashSpring = useRef<Spring1D>({ val: 1, vel: 0 })
   const morphSpringsRef = useRef<Record<string, Spring1D>>({})
 
-  // Subtle pendulum dangle springs for earlobe-pivoted Gold Hoops & Editorial Marble Discs!
-  const hoopZSpring = useRef<Spring1D>({ val: 0, vel: 0 })
-  const hoopXSpring = useRef<Spring1D>({ val: 0, vel: 0 })
   const prevHeadRotRef = useRef({ x: 0, y: 0, z: 0 })
 
   const tongueBump = useMemo(() => createTongueBumpTexture(), [])
@@ -226,15 +211,6 @@ export function FetumojiModel({
       skinMicroMaps.specularMap.needsUpdate = true
     }
   }, [skinNormalMap, skinMicroMaps, config.skinNormalSize])
-
-  // Repaint Makeup + Wet Lip Gloss atlas when makeup settings change
-  useEffect(() => {
-    renderMakeupArt(faceArtMaps, {
-      makeup: config.makeup,
-      makeupColor: config.makeupColor,
-      lipGloss: config.lipGloss,
-    })
-  }, [faceArtMaps, config.makeup, config.makeupColor, config.lipGloss])
 
   // Update backlit SSS tint & micro-roughness blend strength
   useEffect(() => {
@@ -267,11 +243,6 @@ export function FetumojiModel({
   // Prepare head meshes, editorial materialism PBR shader, & surface-conformal cheek blush!
   const headRefs = useMemo(() => {
     const morphMeshes: THREE.Mesh[] = []
-    const skinBlushTargets: {
-      geo: THREE.BufferGeometry
-      baseColors: Float32Array
-      blushMask: Float32Array
-    }[] = []
     let eyeLeft: THREE.Object3D | null = null
     let eyeRight: THREE.Object3D | null = null
     let skin: THREE.Mesh | null = null
@@ -308,16 +279,15 @@ export function FetumojiModel({
         }
         phys.envMapIntensity = 0.95
 
-        // Read the baked skin channels and apply makeup and surface tattoos.
+        // Use the resting skin coordinates so blush and tattoos follow the morphs.
         if (hasLookDevAttr) {
-          phys.customProgramCacheKey = () => 'fetumoji-skin-editorial-v13'
+          phys.customProgramCacheKey = () => 'fetumoji-skin-expression-blush'
           phys.onBeforeCompile = (shader) => {
             shader.uniforms.uSssStrength = skinShaderUniforms.current.uSssStrength
             shader.uniforms.uSssTint = skinShaderUniforms.current.uSssTint
             shader.uniforms.uLashCreaseBoost = skinShaderUniforms.current.uLashCreaseBoost
             shader.uniforms.uMicroMix = skinShaderUniforms.current.uMicroMix
-            shader.uniforms.uFaceArtMap = skinShaderUniforms.current.uFaceArtMap
-            shader.uniforms.uFaceFinishMap = skinShaderUniforms.current.uFaceFinishMap
+            shader.uniforms.uDollBlush = skinShaderUniforms.current.uDollBlush
             shader.uniforms.uTattooMap = skinShaderUniforms.current.uTattooMap
             Object.assign(shader.uniforms, tattooUniforms)
 
@@ -359,8 +329,7 @@ export function FetumojiModel({
                 uniform vec3 uSssTint;
                 uniform float uLashCreaseBoost;
                 uniform float uMicroMix;
-                uniform sampler2D uFaceArtMap;
-                uniform sampler2D uFaceFinishMap;
+                uniform float uDollBlush;
                 ${tattooShaderUniforms}
                 varying vec3 vLookDev;
                 varying vec3 vBasisPos;
@@ -371,20 +340,19 @@ export function FetumojiModel({
               .replace(
                 '#include <color_fragment>',
                 `#include <color_fragment>
-                // 1) Conformal front-face Makeup & Wet Lip Gloss (strictly bounded so ZERO edge clamping ever smears!)
-                vec2 fUvRaw = vec2( vBasisPos.x / 1.50 + 0.5, ( vBasisPos.y + 0.92 ) / 1.50 );
-                float fInBounds =
-                  smoothstep( 0.015, 0.045, fUvRaw.x ) * smoothstep( 0.985, 0.955, fUvRaw.x ) *
-                  smoothstep( 0.015, 0.045, fUvRaw.y ) * smoothstep( 0.985, 0.955, fUvRaw.y ) *
-                  smoothstep( 0.18, 0.40, vBasisPos.z );
-                vec2 fUv = clamp( fUvRaw, 0.0, 1.0 );
-                vec4 fArt = texture2D( uFaceArtMap, fUv );
-                vec2 fFin = texture2D( uFaceFinishMap, fUv ).rg * fInBounds;
-                diffuseColor.rgb = mix( diffuseColor.rgb, fArt.rgb, fArt.a * fInBounds );
+                vec3 cheek = vec3( abs( vBasisPos.x ), vBasisPos.yz );
+                vec3 watercolor = ( cheek - vec3( 0.43, -0.39, 0.79 ) ) / vec3( 0.245, 0.145, 0.30 );
+                vec3 doll = ( cheek - vec3( 0.40, -0.37, 0.79 ) ) / vec3( 0.175, 0.11, 0.24 );
+                float wash = exp( -dot( watercolor, watercolor ) * 1.25 ) * 0.30;
+                float flush = exp( -dot( doll, doll ) ) * 0.58;
+                float cheekMask = smoothstep( 0.19, 0.31, cheek.x ) * smoothstep( 0.34, 0.59, cheek.z );
+                float blush = mix( wash, flush, uDollBlush ) * cheekMask;
+                vec3 rose = mix( vec3( 1.0, 0.32, 0.42 ), vec3( 1.0, 0.23, 0.37 ), uDollBlush );
+                diffuseColor.rgb *= mix( vec3( 1.0 ), rose, blush );
 
                 ${tattooShaderColor}
 
-                // 3) Velvety lash-line crease depth around sockets & closed eyelids
+                // Eyelid crease depth around sockets and closed eyelids.
                 float lashDim = 1.0 - vLookDev.b * (0.14 + uLashCreaseBoost * 0.36);
                 diffuseColor.rgb *= vec3( lashDim, lashDim * 0.96, lashDim * 0.98 );`
               )
@@ -392,8 +360,7 @@ export function FetumojiModel({
                 '#include <roughnessmap_fragment>',
                 `#include <roughnessmap_fragment>
                 roughnessFactor = mix( roughness, roughnessFactor, clamp( uMicroMix * 1.35, 0.15, 1.0 ) );
-                roughnessFactor = clamp( roughnessFactor * mix( 0.68, 1.26, vLookDev.g ), 0.05, 0.98 );
-                roughnessFactor = mix( roughnessFactor, 0.07, fFin.r * 0.92 );`
+                roughnessFactor = clamp( roughnessFactor * mix( 0.68, 1.26, vLookDev.g ), 0.05, 0.98 );`
               )
               .replace(
                 '#include <lights_fragment_end>',
@@ -411,7 +378,6 @@ export function FetumojiModel({
                   vec3 sssCol = mix( uSssTint, earRose, clamp( thickness * 1.15, 0.0, 1.0 ) );
                   float sssGlow = thickness * uSssStrength * ( 0.42 * fresnel + 0.58 * backScatter + 0.16 * wrapFront );
                   reflectedLight.directDiffuse += mix( diffuseColor.rgb, vec3( 1.0 ), 0.35 ) * sssCol * sssGlow;
-                  reflectedLight.directSpecular += vec3( 1.0, 0.96, 0.98 ) * fFin.g * ( 0.16 + 0.36 * fresnel );
                 }`
               )
           }
@@ -439,35 +405,36 @@ export function FetumojiModel({
           )
         }
       } else if (orig.name === 'MouthInterior') {
-        phys.color.set('#2c070e')
-        phys.roughness = 0.48
+        phys.color.set('#420b16')
+        phys.roughness = 0.78
         phys.metalness = 0.0
-        phys.clearcoat = 0.18
-        phys.clearcoatRoughness = 0.32
-        phys.envMapIntensity = 0.04
+        phys.clearcoat = 0.0
+        phys.specularIntensity = 0.13
+        phys.envMapIntensity = 0.0
         phys.side = THREE.DoubleSide
       } else if (orig.name === 'MouthVoidMat') {
         phys.vertexColors = false
-        phys.color.set('#040102')
+        phys.color.set('#090205')
         phys.roughness = 0.98
         phys.metalness = 0.0
         phys.clearcoat = 0.0
+        phys.specularIntensity = 0.0
         phys.envMapIntensity = 0.0
         phys.side = THREE.DoubleSide
       } else if (orig.name === 'TongueMat') {
         phys.color.set('#f5597b')
-        phys.roughness = 0.22
-        phys.clearcoat = 0.92
-        phys.clearcoatRoughness = 0.1
+        phys.roughness = 0.29
+        phys.clearcoat = 0.46
+        phys.clearcoatRoughness = 0.19
         phys.sheen = 0.4
         phys.sheenColor = new THREE.Color('#ffacc0')
         phys.bumpMap = tongueBump
         phys.bumpScale = 0.0034
       } else if (orig.name === 'TeethMat') {
         phys.color.set('#fcfaf7')
-        phys.roughness = 0.09
-        phys.clearcoat = 0.95
-        phys.clearcoatRoughness = 0.06
+        phys.roughness = 0.20
+        phys.clearcoat = 0.45
+        phys.clearcoatRoughness = 0.13
         phys.envMapIntensity = 0.92
       } else if (orig.name === 'GumMat') {
         phys.color.set('#9e2b44')
@@ -506,55 +473,16 @@ export function FetumojiModel({
           mesh.material = upgradeToPhysical(mesh.material, hasVC, hasLD)
         }
 
-        if (isSkinMesh && hasVC && mesh.geometry.attributes.position) {
-          skin = mesh
-          const colAttr = mesh.geometry.attributes.color
-          const posAttr = mesh.geometry.attributes.position
-          const n = posAttr.count
-          const baseColors = new Float32Array(n * 3)
-          const blushMask = new Float32Array(n)
-          const floatColors = new Float32Array(n * 3)
-
-          for (let i = 0; i < n; i++) {
-            const r = colAttr.getX(i)
-            const g = colAttr.getY(i)
-            const b = colAttr.getZ(i)
-            baseColors[i * 3] = r
-            baseColors[i * 3 + 1] = g
-            baseColors[i * 3 + 2] = b
-            floatColors[i * 3] = r
-            floatColors[i * 3 + 1] = g
-            floatColors[i * 3 + 2] = b
-
-            const px = posAttr.getX(i)
-            const py = posAttr.getY(i)
-            const pz = posAttr.getZ(i)
-            if (pz > 0.34) {
-              let w = 0
-              for (const side of [-1, 1]) {
-                const dx = (px - side * 0.41) / 0.27
-                const dy = (py - -0.4) / 0.145
-                const dz = (pz - 0.79) / 0.32
-                const d2 = dx * dx + dy * dy + dz * dz
-                if (d2 < 3.8) {
-                  w += Math.exp(-d2 * 1.25)
-                }
-              }
-              blushMask[i] = Math.min(1, w)
-            }
-          }
-          mesh.geometry.setAttribute('color', new THREE.BufferAttribute(floatColors, 3))
-          skinBlushTargets.push({ geo: mesh.geometry, baseColors, blushMask })
-        }
+        if (isSkinMesh) skin = mesh
       }
     })
 
-    return { morphMeshes, skinBlushTargets, eyeLeft, eyeRight, materials, skin }
+    return { morphMeshes, eyeLeft, eyeRight, materials, skin }
   }, [headScene, skinNormalMap, skinMicroMaps, tongueBump, tattooUniforms])
 
   const tattooHandlers = useSurfaceTattoos({
     skin: headRefs.skin,
-    maps: faceArtMaps,
+    atlas: tattooAtlas,
     tattoos: config.tattoos,
     uniforms: tattooUniforms,
     selectedId: selectedTattooId,
@@ -569,7 +497,7 @@ export function FetumojiModel({
   const capMotion = useRef({ headwear: config.headwear, val: 0, vel: 0 })
   const accRefs = useMemo(() => {
     const groups: Record<string, THREE.Object3D> = {}
-    const danglers: THREE.Object3D[] = []
+    const pendulums: { pivot: THREE.Object3D; frequency: number; limit: number; pitch: Spring1D; roll: Spring1D }[] = []
     const morphMeshes: { mesh: THREE.Mesh; weights: [string, number][] }[] = []
     const softCrowns: { mesh: THREE.Mesh; index: number }[] = []
     const skinAnchors: RigidSkinAnchor[] = []
@@ -652,12 +580,10 @@ export function FetumojiModel({
       if (obj.parent?.name === 'AccessoriesRoot' && obj.name.startsWith('Acc_')) {
         groups[obj.name] = obj
       }
-      if (
-        obj.name.startsWith('EarHoop') ||
-        obj.name.startsWith('EditorialDiscInlay') ||
-        obj.name.startsWith('EditorialDiscRim')
-      ) {
-        danglers.push(obj)
+      const motion = obj.userData.pendulum
+      if (Array.isArray(motion) && motion.length === 2 && motion.every(Number.isFinite)) {
+        const [frequency, limit] = motion
+        pendulums.push({ pivot: obj, frequency, limit, pitch: { val: 0, vel: 0 }, roll: { val: 0, vel: 0 } })
       }
       if ((obj as THREE.Mesh).isMesh) {
         const mesh = obj as THREE.Mesh
@@ -695,7 +621,18 @@ export function FetumojiModel({
               clearcoat: 0.7,
               clearcoatRoughness: 0.12,
             })
-            if (m.name === 'AccLensClear') {
+            if (m.name.startsWith('Acc_')) {
+              phys.opacity = std.opacity
+              phys.transparent = std.transparent
+              phys.depthWrite = std.depthWrite
+              phys.side = std.side
+              phys.forceSinglePass = std.transparent
+              phys.clearcoat = (std as THREE.MeshPhysicalMaterial).clearcoat ?? 0
+              if (m.name.endsWith('Shell') || m.name.endsWith('Binding')) {
+                phys.sheen = phys.roughness > 0.7 ? 0.62 : 0.18
+                phys.sheenRoughness = 0.83
+              }
+            } else if (m.name === 'AccLensClear') {
               phys.transparent = true
               phys.opacity = 0.22
               phys.roughness = 0.04
@@ -772,12 +709,6 @@ export function FetumojiModel({
               phys.roughness = 0.52
               phys.metalness = 0
               phys.clearcoat = 0.18
-            } else if (m.name === 'AccFelt' || m.name === 'AccFeltBinding') {
-              phys.roughness = 0.93
-              phys.metalness = 0
-              phys.clearcoat = 0
-              phys.sheen = 0.7
-              phys.sheenRoughness = 0.83
             } else if (m.name === 'AccHeadPrimary') {
               phys.bumpMap = accTextures.metal.bumpMap ?? null
               phys.bumpScale = 0.0035
@@ -791,38 +722,10 @@ export function FetumojiModel({
     })
 
     return {
-      groups, danglers, materials, morphMeshes, skinAnchors, softCrowns,
+      groups, pendulums, materials, morphMeshes, skinAnchors, softCrowns,
       rotation: new THREE.Quaternion(), offset: new THREE.Vector3(),
     }
   }, [accScene, accTextures])
-
-  // Apply vertex-driven glitch-free rosy skin blush whenever blushIntensity changes!
-  useEffect(() => {
-    const strength = config.blushIntensity
-    const targetR = 1.0
-    const targetG = 0.16
-    const targetB = 0.22
-    for (const target of headRefs.skinBlushTargets) {
-      const colAttr = target.geo.attributes.color as THREE.BufferAttribute
-      const arr = colAttr.array as Float32Array
-      const base = target.baseColors
-      const mask = target.blushMask
-      for (let i = 0; i < mask.length; i++) {
-        const m = Math.min(1, Math.pow(mask[i], 0.85) * strength * 0.85)
-        const idx = i * 3
-        if (m > 0.001) {
-          arr[idx] = Math.min(1, base[idx] * (1 - m + m * targetR))
-          arr[idx + 1] = base[idx + 1] * (1 - m + m * targetG)
-          arr[idx + 2] = base[idx + 2] * (1 - m + m * targetB)
-        } else {
-          arr[idx] = base[idx]
-          arr[idx + 1] = base[idx + 1]
-          arr[idx + 2] = base[idx + 2]
-        }
-      }
-      colAttr.needsUpdate = true
-    }
-  }, [config.blushIntensity, headRefs])
 
   // Apply skin finish, micro-normal relief, & unique textured accessory finishes/visibility!
   useEffect(() => {
@@ -873,12 +776,9 @@ export function FetumojiModel({
       Acc_Halo: config.headwear === 'halo',
       Acc_EarStuds: !earsCovered && config.earrings === 'studs',
       Acc_EarCuffs: !earsCovered && config.earrings === 'earCuffs',
-      Acc_EarHoops: !earsCovered && (config.earrings === 'hoops' || config.earrings === 'hoopsRings'),
-      Acc_EditorialDiscs: !earsCovered && (config.earrings === 'discs' || config.earrings === 'discsRings'),
-      Acc_CrestRings:
-        config.earrings === 'crestRings' ||
-        config.earrings === 'hoopsRings' ||
-        config.earrings === 'discsRings',
+      Acc_EarHoops: !earsCovered && config.earrings === 'hoops',
+      Acc_EditorialDiscs: !earsCovered && config.earrings === 'discs',
+      Acc_CrestRings: config.earrings === 'crestRings',
     }
     for (const [catalog, selected] of [
       [EDITION_HEADWEAR, config.headwear],
@@ -959,8 +859,10 @@ export function FetumojiModel({
       gold: '#d6a053', silver: '#bfcbd7', gunmetal: '#5f687c',
     }[config.hardwareFinish])
 
-    accRefs.materials.AccFelt?.color.set(config.headwearColor)
-    accRefs.materials.AccFeltBinding?.color.set(config.headwearColor).multiplyScalar(0.36)
+    const hat = EDITION_HEADWEAR.find(({ id }) => id === config.headwear)
+    if (hat) accRefs.materials[`${hat.product[0]}Shell`]?.color.set(config.headwearColor)
+    const frame = EDITION_EYEWEAR.find(({ id }) => id === config.eyewear)
+    if (frame) accRefs.materials[`${frame.product[0]}Frame`]?.color.set(config.eyewearColor)
 
     const headAccMat = accRefs.materials['AccHeadPrimary']
     if (headAccMat) {
@@ -1009,6 +911,15 @@ export function FetumojiModel({
     const dt = Math.min(delta, 0.035)
 
     const activeShapes = isLive ? liveShapesRef.current : manualShapes
+    // Read expression weights before the speech rig overrides mouth and eye shapes.
+    const smile = ((activeShapes.mouthSmileLeft ?? 0) + (activeShapes.mouthSmileRight ?? 0)) * 0.5
+    const happyEyes = Math.max(activeShapes.eyeHappyLeft ?? 0, activeShapes.eyeHappyRight ?? 0)
+    const cheekExpression = Math.max(smile, happyEyes * 0.8,
+      (activeShapes.cheekPuff ?? 0) * 0.84, (activeShapes.mouthPucker ?? 0) * 0.8)
+    const dollBlush = skinShaderUniforms.current.uDollBlush
+    const targetBlush = THREE.MathUtils.smoothstep(cheekExpression, 0.3, 0.73)
+    dollBlush.value = THREE.MathUtils.damp(dollBlush.value, targetBlush, 9, dt)
+
     const speechDrive = speechRef.current
     const speech = speechDrive?.read() ?? null
     const speechEyes = speech ? speechDrive?.eyes() : null
@@ -1069,7 +980,7 @@ export function FetumojiModel({
         if (name === 'jawOpen' && !speech) {
           const tOut = activeShapes['tongueOut'] ?? 0
           if (tOut > 0.05) {
-            target = Math.max(target, tOut * 0.62)
+            target = Math.max(target, tOut * 0.66)
           }
         }
         target = THREE.MathUtils.clamp(target, 0, 1)
@@ -1156,21 +1067,20 @@ export function FetumojiModel({
         if (mesh.parent?.visible && mesh.morphTargetInfluences) mesh.morphTargetInfluences[index] = loft
       }
 
-      const hasDanglers =
-        config.earrings === 'hoops' ||
-        config.earrings === 'hoopsRings' ||
-        config.earrings === 'discs' ||
-        config.earrings === 'discsRings'
-
-      if (accRefs.danglers.length > 0 && hasDanglers) {
-        hoopZSpring.current.vel += THREE.MathUtils.clamp(-dvz * 0.45 - dvy * 0.35, -4, 4) * dt * 16
-        hoopXSpring.current.vel += THREE.MathUtils.clamp(-dvx * 0.45, -4, 4) * dt * 16
-        const hz = THREE.MathUtils.clamp(stepSpring(hoopZSpring.current, -rz * 0.5, 80, 6.5, dt), -0.42, 0.42)
-        const hx = THREE.MathUtils.clamp(stepSpring(hoopXSpring.current, -rx * 0.4, 80, 6.5, dt), -0.32, 0.32)
-        for (const d of accRefs.danglers) {
-          d.rotation.z = hz
-          d.rotation.x = hx
+      for (const { pivot, frequency, limit, pitch, roll } of accRefs.pendulums) {
+        if (!pivot.parent?.visible) {
+          pitch.val = pitch.vel = roll.val = roll.vel = 0
+          pivot.rotation.set(0, 0, 0)
+          continue
         }
+        const side = Math.sign(pivot.position.x)
+        const targetPitch = THREE.MathUtils.clamp(-rx * 0.19 - dvx * 0.045 - side * dvy * 0.038, -limit, limit)
+        const targetRoll = THREE.MathUtils.clamp(-rz * 0.24 - dvz * 0.048 - dvy * 0.019, -limit, limit)
+        const stiffness = frequency * frequency
+        const damping = frequency * 1.05
+        pitch.val = THREE.MathUtils.clamp(stepSpring(pitch, targetPitch, stiffness, damping, dt), -limit, limit)
+        roll.val = THREE.MathUtils.clamp(stepSpring(roll, targetRoll, stiffness, damping, dt), -limit, limit)
+        pivot.rotation.set(pitch.val, 0, roll.val)
       }
 
       const sy = THREE.MathUtils.clamp(stepSpring(squashSpring.current, 1.0, 170, 15.5, dt), 0.93, 1.07)

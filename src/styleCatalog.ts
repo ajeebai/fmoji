@@ -1,22 +1,3 @@
-export const MAKEUP = [
-  { id: 'none', label: 'Natural', icon: '✨' },
-  { id: 'editorialWing', label: 'Editorial Wing', icon: '🪽' },
-  { id: 'softGlam', label: 'Soft Glam', icon: '🌸' },
-  { id: 'dollBlush', label: 'Doll Blush', icon: '🎀' },
-  { id: 'glossyGoth', label: 'Glossy Goth', icon: '🖤' },
-  { id: 'cyberChrome', label: 'Cyber Chrome', icon: '💿' },
-  { id: 'graphicLiner', label: 'Graphic Liner', icon: '❯' },
-  { id: 'floatingCrease', label: 'Floating Crease', icon: '⌒' },
-  { id: 'watercolor', label: 'Watercolor Flush', icon: '🫧' },
-  { id: 'sunburn', label: 'Sunlit Flush', icon: '☀️' },
-  { id: 'sugarDots', label: 'Sugar Dots', icon: '⁙' },
-  { id: 'electricTears', label: 'Electric Tears', icon: '💧' },
-  { id: 'innerGlow', label: 'Inner Glow', icon: '✧' },
-  { id: 'bottomLash', label: 'Lower Lash', icon: '﹏' },
-  { id: 'ombréLip', label: 'Ombré Lip', icon: '💋' },
-  { id: 'chromeStripe', label: 'Chrome Stripe', icon: '✦' },
-] as const
-
 // The presets define real key, fill and rim placements, with their own light ratios.
 export const EDITION_LIGHTS = {
   skylight: { label: 'Skylight', key: '#e7f3ff', fill: '#b6cbe6', rim: '#ffffff', angle: -1, height: 4.8, powers: [2.0, 0.60, 1.45] },

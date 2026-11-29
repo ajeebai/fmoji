@@ -481,6 +481,9 @@ def create_horseshoe_teeth(name, is_upper=True):
             rear_taper = 1.0 - 0.20 * (au ** 2.2)
             tooth_len = base_len * rear_taper - 0.010 * groove
             crown_bulge = 0.0065 * (1.0 - 0.85 * groove)
+            tuck = smoothstep(0.47, 0.89, au)
+            tooth_len *= 1.0 - 0.55 * tuck
+            y_c += 0.038 * tuck
 
         ring = []
         for ir in range(n_ring):
@@ -509,7 +512,7 @@ def create_horseshoe_teeth(name, is_upper=True):
                 # Cute fangs taper smoothly to a softly rounded apex near tv=1
                 z = z_root + smile_curve - tv * tooth_len + 0.045 * tuck
             else:
-                z = z_root + smile_curve + tv * tooth_len
+                z = z_root + smile_curve + tv * tooth_len - 0.019 * tuck
 
             pt = Vector((x_c + nx * labial_off, y_c + ny * labial_off, z))
             ring.append(bm_t.verts.new(pt))
@@ -577,6 +580,8 @@ def create_gum_arch(name, is_upper=True):
         ang = u * math.pi * 0.50
         x_c = math.sin(ang) * half_w
         y_c = y_front + (1.0 - math.cos(ang)) * arch_depth
+        if not is_upper:
+            y_c += 0.035 * smoothstep(0.47, 0.89, au)
         nx = math.sin(ang)
         ny = -math.cos(ang)
         smile_curve = (0.018 * (au ** 1.8)) if is_upper else (0.012 * (au ** 1.8))
@@ -590,6 +595,8 @@ def create_gum_arch(name, is_upper=True):
             if not is_upper and ca < 0.0:
                 off_n *= 0.62
             z = z_center + smile_curve + sa * rad_z
+            if not is_upper:
+                z -= 0.012 + 0.018 * smoothstep(0.47, 0.89, au)
             ring.append(bm_g.verts.new(Vector((x_c + nx * off_n, y_c + ny * off_n, z))))
         rings.append(ring)
 
@@ -1075,6 +1082,15 @@ for _ in range(3):
 teeth_u_ao = compute_bvh_ao(teeth_upper_obj, max_dist=0.28)
 teeth_l_ao = compute_bvh_ao(teeth_lower_obj, max_dist=0.28)
 tongue_ao = compute_bvh_ao(tongue_obj, max_dist=0.35)
+
+# The inner turn of the lip includes polygons that straddle the cavity flood
+# fill. Keep their deep, inward-facing portion in the same matte lining.
+for face in head_obj.data.polygons:
+    center = face.center
+    if (any(is_inner_v[i] for i in face.vertices) and abs(center.x) < 0.295
+            and MOUTH_Z - 0.15 < center.z < MOUTH_Z + 0.15
+            and center.y > MOUTH_Y + 0.078 and face.normal.y > -0.48):
+        inner_mouth_face_idx.add(face.index)
 
 def set_vertex_colors(mesh_obj, color_fn, attr_name="Color"):
     mesh = mesh_obj.data
@@ -1685,7 +1701,7 @@ for lower_obj in [teeth_lower_obj, gum_lower_obj]:
         if lower_obj == teeth_lower_obj:
             # Reveal the tips only as the jaw opens. The roots stay inside the chin.
             tip = smoothstep(15.55, 15.61, p.z) * smoothstep(0.17, 0.09, abs(p.x))
-            sk_j.data[i].co.z += 0.078 * tip
+            sk_j.data[i].co.z += 0.091 * tip
         sk_l.data[i].co = p + Vector((+0.09, 0.0, 0.0))
         sk_r.data[i].co = p + Vector((-0.09, 0.0, 0.0))
         sk_sl.data[i].co = Vector((p.x * (1.0 + 0.04 * wl), p.y - 0.010 * wl, p.z + 0.014 * wl))
@@ -1710,12 +1726,12 @@ for i, v in enumerate(tongue_obj.data.vertices):
     sk_tg_jaw.data[i].co = JAW_PIVOT + (tg_rot @ rel) + Vector((0.0, -0.015, -0.010))
 
     t_tip = max(0.0, min(1.0, (tg_y_back - v.co.y) / max(1e-4, tg_y_back - tg_y_front)))
-    ext_y = -0.30 * (t_tip ** 0.78)
-    # Lift cleanly up & over the lower incisors when sticking tongue out (zero tooth clipping!)
-    ext_z = 0.088 * math.sin(t_tip * math.pi * 0.85) + 0.044 * t_tip - 0.056 * (t_tip ** 2.4)
-    ext_x = v.co.x * (0.04 * t_tip)
+    ext_y = -0.418 * smoothstep(0.04, 0.94, t_tip)
+    # The middle clears the lower teeth. The last part turns down over the lip.
+    ext_z = 0.119 * math.sin(t_tip * math.pi * 0.88) + 0.053 * t_tip - 0.070 * (t_tip ** 2.4)
+    ext_x = v.co.x * (0.20 * t_tip)
     sk_tg_out.data[i].co = v.co + Vector((ext_x, ext_y, ext_z))
-    sk_tg_speech.data[i].co = v.co + Vector((0.0, -0.142 * t_tip, 0.074 * t_tip ** 1.7))
+    sk_tg_speech.data[i].co = v.co + Vector((0.0, -0.179 * t_tip, 0.077 * t_tip ** 1.7))
 
 # =========================================================
 # 12. SCULPT TAILORED, STUDIO-CRAFTED 3D ACCESSORIES DIRECTLY ON EXACT HEAD SURFACE!
@@ -1729,6 +1745,7 @@ fit = runpy.run_path(str(ROOT / "scripts" / "accessory_fit.py"))
 contact = runpy.run_path(str(ROOT / "scripts" / "accessory_contact.py"))
 contact_surfaces = [fit["tree_for"]([head_obj], weights) for weights in fit["FIT_POSES"].values()]
 wardrobe = runpy.run_path(str(ROOT / "scripts" / "wardrobe_geometry.py"))
+keepsakes = runpy.run_path(str(ROOT / "scripts" / "keepsake_geometry.py"))
 
 def front_detail(x, z, gap):
     hit, _, _, _ = head_bvh.ray_cast(Vector((x, -3.0, z)), Vector((0.0, 1.0, 0.0)), 5.0)
@@ -1819,6 +1836,10 @@ def create_tube(name, points, radius_fn, segs=16, mat=None, closed=False, fixed_
     if mat:
         obj.data.materials.append(mat)
     return obj
+
+def curved_temple(name, points, radius, *, segs, mat):
+    return wardrobe["temple_arm"](name, points, radius, segs, mat, create_tube)
+
 
 def make_acc_mat(name, color, rough=0.2, metal=0.0, coat=0.5, alpha=1.0):
     m = bpy.data.materials.get(name) or bpy.data.materials.new(name)
@@ -1918,7 +1939,7 @@ for side in (-1.0, 1.0):
         Vector((side * (ear_top_l.x + 0.02), ear_top_l.y + 0.08, ear_top_l.z + 0.08)),
         Vector((side * (ear_top_l.x - 0.02), ear_top_l.y + 0.30, ear_top_l.z - 0.06)),
     ]
-    g_round_parts.append(create_tube(f"RoundArm_{side}", temple_pts, lambda t: 0.020 - 0.004 * t, segs=12, mat=mat_acc_frame))
+    g_round_parts.append(curved_temple(f"RoundArm_{side}", temple_pts, lambda t: 0.020 - 0.004 * t, segs=12, mat=mat_acc_frame))
 
 # Curved saddle nose bridge resting cleanly on nose_bridge!
 bridge_pts = []
@@ -1984,7 +2005,7 @@ for side in (-1.0, 1.0):
         Vector((side * (ear_top_l.x + 0.025), ear_top_l.y + 0.08, ear_top_l.z + 0.08)),
         Vector((side * (ear_top_l.x - 0.02), ear_top_l.y + 0.32, ear_top_l.z - 0.08)),
     ]
-    shades_parts.append(create_tube(f"ShadesArm_{side}", arm_pts, lambda t: 0.036 - 0.014 * t, segs=12, mat=mat_acc_frame))
+    shades_parts.append(curved_temple(f"ShadesArm_{side}", arm_pts, lambda t: 0.036 - 0.014 * t, segs=12, mat=mat_acc_frame))
 
     # Metallic Wayfarer hinge pin accent
     bpy.ops.mesh.primitive_uv_sphere_add(segments=12, ring_count=8, radius=0.022, location=p_hinge + Vector((0, -0.035, 0.045)))
@@ -2209,28 +2230,28 @@ join_to_group("Acc_Crown", crown_parts)
 
 # --- ACCESSORY 6: SCULPTED FLOATING HALO (CLEAN BEVELED RING ABOVE CRESTS) ---
 halo_pts = []
-for k in range(48):
-    a = (k / 48.0) * math.pi * 2
+for k in range(80):
+    a = (k / 80.0) * math.pi * 2
     halo_pts.append(Vector((
         math.cos(a) * 0.68,
         cr_y + math.sin(a) * 0.62,
         crest_max_z + 0.24 + math.sin(a) * 0.08
     )))
-halo_obj = create_tube("SculptedHalo", halo_pts, 0.068, segs=20, mat=mat_acc_head, closed=True)
+halo_obj = create_tube("SculptedHalo", halo_pts, 0.050, segs=20, mat=mat_acc_head, closed=True)
 halo_parts = [halo_obj]
-for side in (-1, 1):
-    ring = min(halo_pts, key=lambda p: abs(p.x - side * 0.27) + max(0.0, cr_y - p.y) * 8)
-    x, y = side * 0.21, cr_y + 0.31
-    scalp = ray_surface((x, y, 19.5), (0, 0, -1), (x, y, crown_seat.z))
-    foot = scalp + Vector((0, 0, 0.031))
-    mount = [foot, foot.lerp(ring, 0.42) + Vector((0, 0.035, 0)), ring]
-    halo_parts.append(create_tube(f"HaloMount_{side}", mount, 0.019, segs=10, mat=mat_acc_metal))
 join_to_group("Acc_Halo", halo_parts)
 
 # --- ACCESSORY 7: SURFACE-FITTED EAR STUDS & PIVOTED PENDULUM HOOPS ---
 stud_parts = []
 hoop_parts = []
-hoop_pivots = {}  # Keep exact earlobe piercing pivots for real-time pendulum physics in Three.js!
+pendulums = []
+
+
+def register_pendulum(group, parts, origin, frequency, limit):
+    pendulums.append({"group": group, "parts": parts, "origin": origin,
+                      "frequency": frequency, "limit": limit})
+
+
 for side in (-1.0, 1.0):
     lobe = Vector((side * ear_l_lobe.x, ear_l_lobe.y, ear_l_lobe.z))
     bpy.ops.mesh.primitive_uv_sphere_add(segments=18, ring_count=12, radius=0.062, location=lobe + Vector((side * 0.015, -0.025, 0.0)))
@@ -2251,7 +2272,7 @@ for side in (-1.0, 1.0):
             lobe.z - 0.098 + math.sin(a) * 0.125
         )))
     hoop_o = create_tube(f"EarHoop_{side}", hp_pts, 0.026, segs=14, mat=mat_acc_gold, closed=True)
-    hoop_pivots[hoop_o.name] = lobe + Vector((side * 0.015, 0.0, 0.015))
+    register_pendulum("Acc_EarHoops", [hoop_o], lobe + Vector((side * 0.015, 0.0, 0.015)), 10.4, 0.14)
     hoop_parts.append(hoop_o)
 
 join_to_group("Acc_EarStuds", stud_parts)
@@ -2270,8 +2291,16 @@ pom = wardrobe["bead"]("BeaniePom", tip + Vector((0.0, 0.012, 0.121)), (0.151, 0
 beanie_parts = [beanie, pom]
 join_to_group("Acc_Beanie", beanie_parts)
 edition = json.loads((ROOT / "src" / "wardrobeEdition.json").read_text())
+cloth_items = {key: item for key, item in edition["headwear"].items() if item.get("mount") != "saddle"}
 hat_groups = wardrobe["make_hats"](
-    edition["headwear"], beanie_center, contact_surfaces, make_acc_mat, join_to_group, headwear_pattern["make_shell"],
+    cloth_items, beanie_center, contact_surfaces, make_acc_mat, join_to_group, headwear_pattern["make_shell"],
+)
+saddle_items = [item for item in edition["headwear"].values() if item.get("mount") == "saddle"]
+keepsakes["make_headwear"](
+    saddle_items, cr_y - 0.25,
+    lambda x, y: ray_surface((x, y, 19.5), (0, 0, -1), (x, y, cr_z)),
+    contact_surfaces, contact["raise_contact_vertices"], make_acc_mat, wardrobe["mesh_object"],
+    create_tube, wardrobe["bead"], join_to_group, wardrobe["linear_rgb"],
 )
 
 # --- ACCESSORY 9: SURFACE-FITTED CHIBI NOSE BAND-AID (CENTERED ON BUTTON NOSE BRIDGE, BELOW EYES!) ---
@@ -2382,7 +2411,6 @@ for side in (-1.0, 1.0):
     for p in clasp.data.polygons:
         p.use_smooth = True
     clasp.data.materials.append(mat_acc_gold)
-    hoop_pivots[clasp.name] = lobe + Vector((side * 0.018, 0.0, 0.005))
     disc_parts.append(clasp)
 
     # Top of gold bezel rim connects DIRECTLY into the gold ear stud clasp!
@@ -2429,7 +2457,6 @@ for side in (-1.0, 1.0):
     d_obj = bpy.data.objects.new(f"EditorialDiscInlay_{side}", dm)
     bpy.context.scene.collection.objects.link(d_obj)
     d_obj.data.materials.append(mat_acc_marble)
-    hoop_pivots[d_obj.name] = lobe + Vector((side * 0.02, 0.0, 0.01))
     disc_parts.append(d_obj)
 
     bezel_pts = []
@@ -2438,8 +2465,8 @@ for side in (-1.0, 1.0):
         local_ring = Vector((0.0, math.cos(a) * (disc_r + 0.014), math.sin(a) * (disc_r + 0.014)))
         bezel_pts.append(disc_center + (yaw_rot @ local_ring))
     bz_obj = create_tube(f"EditorialDiscRim_{side}", bezel_pts, 0.028, segs=16, mat=mat_acc_gold, closed=True)
-    hoop_pivots[bz_obj.name] = lobe + Vector((side * 0.02, 0.0, 0.01))
     disc_parts.append(bz_obj)
+    register_pendulum("Acc_EditorialDiscs", [d_obj, bz_obj], clasp.location.copy(), 7.8, 0.12)
 
 join_to_group("Acc_EditorialDiscs", disc_parts)
 
@@ -2487,7 +2514,7 @@ for side in (-1.0, 1.0):
         Vector((side * (ear_top_l.x + 0.02), ear_top_l.y + 0.06, ear_top_l.z + 0.08)),
         Vector((side * (ear_top_l.x - 0.02), ear_top_l.y + 0.28, ear_top_l.z - 0.05)),
     ]
-    star_sh_parts.append(create_tube(f"StarArm_{side}", s_arm, 0.018, segs=10, mat=mat_acc_gold))
+    star_sh_parts.append(curved_temple(f"StarArm_{side}", s_arm, lambda t: 0.018 - t * 0.004, segs=10, mat=mat_acc_gold))
 
 st_bridge = [
     Vector((-0.14, nose_bridge.y - 0.08, st_z + 0.04)),
@@ -2551,7 +2578,7 @@ for side in (-1.0, 1.0):
     lens_center = sum(outline, Vector()) / len(outline) + Vector((0.0, 0.009, 0.0))
     lens_verts = [lens_center] + [p.lerp(lens_center, 0.025) for p in outline]
     lens_faces = [(0, 1 + i, 1 + (i + 1) % len(outline)) for i in range(len(outline))]
-    if side > 0:
+    if side < 0:
         lens_faces = [tuple(reversed(face)) for face in lens_faces]
     lens_mesh = bpy.data.meshes.new(f"BrowlineLens_{side}")
     lens_mesh.from_pydata(lens_verts, [], lens_faces)
@@ -2570,8 +2597,7 @@ for side in (-1.0, 1.0):
         Vector((side * (ear_top_l.x + 0.060), ear_top_l.y, ear_top_l.z + 0.074)),
         Vector((side * (ear_top_l.x + 0.033), ear_top_l.y + 0.20, ear_top_l.z - 0.046)),
     ]
-    arm = [a.lerp(b, step / 10) for a, b in zip(arm, arm[1:]) for step in range(10)] + [arm[-1]]
-    browline_parts.append(create_tube(f"BrowlineArm_{side}", arm,
+    browline_parts.append(curved_temple(f"BrowlineArm_{side}", arm,
                                      lambda t: 0.023 - t * 0.008, segs=10, mat=mat_acc_frame))
     rivet = outer + Vector((0.0, -0.017, 0.022))
     bpy.ops.mesh.primitive_uv_sphere_add(segments=12, ring_count=8, radius=0.019, location=rivet)
@@ -2640,11 +2666,11 @@ for side in (-1.0, 1.0):
 join_to_group("Acc_EarCuffs", ear_cuffs)
 new_frames = wardrobe["make_frames"](
     edition["eyewear"], gl_x, gl_y, gl_z, ear_top_l,
-    create_tube, join_to_group, mat_acc_frame, mat_acc_lens_clear, mat_acc_lens_star,
+    create_tube, join_to_group, make_acc_mat, mat_acc_lens_clear,
 )
 extra_jewelry = wardrobe["make_jewelry"](
     edition["jewelry"], ear_l_lobe, front_detail, create_tube, make_acc_mat,
-    join_to_group, mat_hardware, mat_acc_pearl, contact["ear_mount"],
+    join_to_group, mat_hardware, mat_acc_pearl, contact["ear_mount"], register_pendulum, keepsakes["make_charm"],
 )
 
 # Bind facial accessories to triangles in the neutral skin. Re-evaluate those
@@ -2771,9 +2797,14 @@ for group_name in eyewear_groups:
             obj.parent = group
             acc_groups[group_name].append(obj)
 
+headwear_parts = {
+    "Beanie": beanie_parts, "Crown": crown_parts, "Halo": halo_parts, "Headphones": hp_parts,
+    **{key: acc_groups[key][1:] for key in hat_groups},
+    **{item["group"]: acc_groups[item["group"]][1:] for item in saddle_items},
+}
 for prop, parts in (
-    ("Ear cuff", ear_cuffs), ("Brow bar", brow_pin), ("Beanie", beanie_parts), ("Crown", crown_parts), ("Halo", halo_parts), ("Headphones", hp_parts),
-    *((key, acc_groups[key][1:]) for key in (*hat_groups, *extra_jewelry)),
+    ("Ear cuff", ear_cuffs), ("Brow bar", brow_pin), *headwear_parts.items(),
+    *((key, acc_groups[key][1:]) for key in extra_jewelry),
 ):
     for pose_name, weights in fit["FIT_POSES"].items():
         body = fit["tree_for"]([head_obj], weights)
@@ -2786,24 +2817,65 @@ for prop, parts in (
             raise RuntimeError(f"{prop} intersects the head in {pose_name}: {hits}")
     print(f"{prop} fit: no head intersections in {len(fit['FIT_POSES'])} poses")
 
-beanie_geometry = fit["tree_for"](beanie_parts, {})
-for name, parts in (("crest rings", cring_parts), ("ear cuffs", ear_cuffs)):
-    if beanie_geometry.overlap(fit["tree_for"](parts, {})):
-        raise RuntimeError(f"The {name} intersect the knitted beanie")
+hat_states = {
+    name: [fit["tree_for"](parts, {"clothSettle": weight}) for weight in ((0, 1) if name in hat_groups else (0,))]
+    for name, parts in headwear_parts.items()
+}
+jewelry_parts = {
+    "crest rings": cring_parts, "ear cuffs": ear_cuffs, "hoops": hoop_parts,
+    "marble discs": disc_parts, "studs": stud_parts,
+    **{key: acc_groups[key][1:] for key in extra_jewelry},
+}
+for name, parts in jewelry_parts.items():
+    jewelry = fit["tree_for"](parts, {})
+    for hat, states in hat_states.items():
+        if hat == "Headphones" and name != "crest rings":
+            continue  # The ear cups cover earrings in the studio.
+        if any(state.overlap(jewelry) for state in states):
+            raise RuntimeError(f"{name} intersects {hat}")
 for pose_name, weights in fit["FIT_POSES"].items():
     brow_transform = fit["placement"](anchors[brow_pin_group], weights)
-    if beanie_geometry.overlap(fit["tree_for"](brow_pin, weights, anchors, brow_transform)):
-        raise RuntimeError(f"The brow bar intersects the knitted beanie in {pose_name}")
+    brow = fit["tree_for"](brow_pin, weights, anchors, brow_transform)
+    for hat, states in hat_states.items():
+        if any(state.overlap(brow) for state in states):
+            raise RuntimeError(f"The brow bar intersects {hat} in {pose_name}")
     for name in eyewear_groups:
         group, *parts = acc_groups[name]
         transform = fit["placement"](anchors[group], weights)
         clearances = eyewear_fit[group]
-        for lift in {max(clearances["skin"], value) for value in clearances.values()}:
+        near = clearances["skin"]
+        travel = max(clearances.values()) - near
+        for lift in {max(near, value) for value in clearances.values()}:
             translation = Vector((0.0, -lift, 0.0))
-            worn = fit["tree_for"](parts, {}, step=lambda point: transform(point) + translation)
-            if beanie_geometry.overlap(worn):
-                raise RuntimeError(f"{name} intersects the knitted beanie in {pose_name}")
-print("Beanie layers: clear of the paired crest rings, cuffs, brow bar, and fitted eyewear")
+            reach = (lift - near) / travel if travel else 0
+            worn = fit["tree_for"](parts, {"wearReach": reach}, step=lambda point: transform(point) + translation)
+            for hat, states in hat_states.items():
+                if any(state.overlap(worn) for state in states):
+                    raise RuntimeError(f"{name} intersects {hat} in {pose_name}")
+print("Headwear layers: clear of visible jewelry, the brow bar, and fitted eyewear")
+
+# Check the four corners and axes of the intended swing range. Keep the earlobe
+# contact beyond the pivot's hardware fixed and shorten any swing that would clip.
+scalps = [fit["tree_for"]([head_obj], weights) for weights in fit["FIT_POSES"].values()]
+visible_hats = [state for name, states in hat_states.items() if name != "Headphones" for state in states]
+for swing in pendulums:
+    origin = swing["origin"]
+    points, faces = fit["face_geometry"](swing["parts"], {})
+    free_faces = [face for face in faces if all((points[i] - origin).length > 0.095 for i in face)]
+    for _ in range(5):
+        limit = swing["limit"]
+        for pitch, roll in [(x, z) for x in (-limit, 0, limit) for z in (-limit, 0, limit) if x or z]:
+            turn = Matrix.Rotation(pitch, 3, 'X') @ Matrix.Rotation(-roll, 3, 'Y')
+            moved = [origin + turn @ (p - origin) for p in points]
+            motion = BVHTree.FromPolygons(moved, free_faces)
+            if any(motion.overlap(body) for body in (*scalps, *visible_hats)):
+                break
+        else:
+            break
+        swing["limit"] *= 0.72
+    else:
+        raise RuntimeError(f"{swing['group']} cannot swing clear of the head at {tuple(origin)}")
+print(f"Jewelry motion: checked {len(pendulums)} ear pivots against the head and visible headwear")
 
 # =========================================================
 # 13. NORMALIZE & EXPORT DRACO-COMPRESSED HEAD GLB + TEXTURED ACCESSORIES GLB!
@@ -2898,6 +2970,18 @@ for obj, origin, poses in rigid_accessories:
     }, separators=(",", ":"))
 
 all_acc_objs = []
+swing_parents = {}
+for swing in pendulums:
+    group = swing["group"]
+    suffix = "L" if swing["origin"].x > 0 else "R"
+    pivot = bpy.data.objects.new(group + "Swing_" + suffix, None)
+    bpy.context.scene.collection.objects.link(pivot)
+    pivot.parent = acc_groups[group][0]
+    pivot.location = (swing["origin"] - head_center) * scale
+    pivot["pendulum"] = [swing["frequency"], swing["limit"]]
+    all_acc_objs.append(pivot)
+    for part in swing["parts"]:
+        swing_parents[part] = pivot, swing["origin"]
 for gname, objs in acc_groups.items():
     grp = objs[0]
     grp.parent = acc_root
@@ -2905,17 +2989,12 @@ for gname, objs in acc_groups.items():
     for o in objs[1:]:
         o.data.transform(o.matrix_world, shape_keys=True)
         o.matrix_world = Matrix.Identity(4)
-        if o.name in hoop_pivots:
-            piv = hoop_pivots[o.name]
-            o.location = (piv - head_center) * scale
-            for v in o.data.vertices:
-                v.co = (v.co - piv) * scale
-        else:
-            o.data.transform(Matrix.Scale(scale, 4) @ Matrix.Translation(-head_center), shape_keys=True)
+        parent, origin = swing_parents.get(o, (grp, head_center))
+        o.data.transform(Matrix.Scale(scale, 4) @ Matrix.Translation(-origin), shape_keys=True)
         assign_box_uvs(o.data, uv_scale=2.6)
         o.data.update()
         o.data.validate()
-        o.parent = grp
+        o.parent = parent
         all_acc_objs.append(o)
 
 bpy.ops.object.select_all(action='DESELECT')

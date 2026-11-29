@@ -38,8 +38,6 @@ export const JEWELRY = [
   { id: 'hoops', label: 'Gold Hoops', icon: '⭕', product: ['Acc_EarHoops'] },
   { id: 'studs', label: 'Gold Studs', icon: '✨', product: ['Acc_EarStuds'] },
   { id: 'crestRings', label: 'Crest Rings', icon: '💍', product: ['Acc_CrestRings'] },
-  { id: 'discsRings', label: 'Discs + Rings', icon: '👑', product: ['Acc_EditorialDiscs', 'Acc_CrestRings'] },
-  { id: 'hoopsRings', label: 'Hoops + Rings', icon: '💍', product: ['Acc_EarHoops', 'Acc_CrestRings'] },
   ...EDITION_JEWELRY,
 ] as const
 

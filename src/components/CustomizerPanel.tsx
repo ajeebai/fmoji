@@ -1,4 +1,3 @@
-import { MAKEUP } from '../styleCatalog'
 import { RefObject, useState } from 'react'
 import {
   Ban,
@@ -7,7 +6,6 @@ import {
   ChevronUp,
   FlipHorizontal2,
   Hand,
-  Pipette,
   RotateCcw,
   Trash2,
   Undo2,
@@ -16,7 +14,6 @@ import {
 import {
   ACCENT_SWATCHES,
   BG_SWATCHES,
-  MAKEUP_SWATCHES,
   STYLE_VIBES,
   TATTOO_SWATCHES,
   UNIVERSAL_TATTOO_META,
@@ -32,11 +29,11 @@ import {
 import { EDITION_JEWELRY, EYEWEAR, FACE_DETAILS, HEADWEAR, JEWELRY } from '../wardrobeCatalog'
 import { SavedLooks } from './SavedLooks'
 import { SpeechPanel } from './SpeechPanel'
+import { StudioColorPicker } from './StudioColorPicker'
 import type { SpeechDrive } from '../speech/visemes'
 
 export type CategoryId =
   | 'vibes'
-  | 'makeup'
   | 'tattoos'
   | 'eyewear'
   | 'headwear'
@@ -77,9 +74,8 @@ const CATEGORIES: { id: CategoryId; label: string }[] = [
   { id: 'headwear', label: 'Headwear' },
   { id: 'eyewear', label: 'Eyewear' },
   { id: 'jewelry', label: 'Jewelry' },
-  { id: 'makeup', label: 'Makeup' },
   { id: 'tattoos', label: 'Tattoos' },
-  { id: 'face', label: 'Face' },
+  ...(import.meta.env.DEV ? [{ id: 'face', label: 'Face' } as const] : []),
   { id: 'speech', label: 'Speech' },
 ]
 
@@ -87,38 +83,19 @@ function SwatchRow({
   swatches,
   selected,
   onSelect,
-  allowCustom = false,
+  customLabel,
   compact = false,
 }: {
   swatches: { name: string; color: string }[]
   selected: string
   onSelect: (color: string) => void
-  allowCustom?: boolean
+  customLabel?: string
   compact?: boolean
 }) {
   return (
     <div role={compact ? 'group' : undefined} aria-label={compact ? 'Background colors' : undefined}
       className={`studio-swatches flex items-center px-0.5 py-1 ${compact ? 'flex-wrap gap-1' : 'no-scrollbar gap-2 overflow-x-auto'}`}>
-      {allowCustom && (
-        <label
-          title="Pick any color"
-          className={`relative flex shrink-0 cursor-pointer items-center justify-center rounded-full shadow-sm ring-1 ring-black/15 transition-transform hover:scale-105 ${compact ? 'h-4 w-4' : 'h-7 w-7'}`}
-          style={{
-            background:
-              'conic-gradient(#ff3b30, #ff9500, #ffcc00, #34c759, #00c7be, #007aff, #af52de, #ff2d55, #ff3b30)',
-          }}
-        >
-          <span className="flex h-4 w-4 items-center justify-center rounded-full bg-white/90 shadow-xs">
-            <Pipette className="h-2.5 w-2.5 text-[#1D1D1F]" />
-          </span>
-          <input
-            type="color"
-            value={selected}
-            onChange={(e) => onSelect(e.target.value)}
-            className="sr-only"
-          />
-        </label>
-      )}
+      {customLabel && <StudioColorPicker label={customLabel} value={selected} onChange={onSelect} compact={compact} />}
       {swatches.map((s) => {
         const isSelected = selected.toLowerCase() === s.color.toLowerCase()
         return (
@@ -316,45 +293,6 @@ export function CustomizerPanel({
               </div>
             )}
 
-            {activeCategory === 'makeup' && (
-              <div className="space-y-3">
-                <div className={catalogGrid}>
-                  {MAKEUP.map((item) => (
-                    <WardrobeTile key={item.id} label={item.label} icon={item.icon}
-                      active={config.makeup === item.id} onClick={() => onChangeConfig({ makeup: item.id })} />
-                  ))}
-                </div>
-
-                <div className="flex flex-wrap items-center gap-x-5 gap-y-1.5">
-                  <div className="flex min-w-0 flex-1 items-center gap-2.5">
-                    <span className="shrink-0 text-[11px] font-semibold uppercase tracking-wider text-[#86868B]">
-                      Tint
-                    </span>
-                    <SwatchRow
-                      swatches={MAKEUP_SWATCHES}
-                      selected={config.makeupColor}
-                      onSelect={(makeupColor) => onChangeConfig({ makeupColor })}
-                      allowCustom
-                    />
-                  </div>
-                  <div className="flex w-44 shrink-0 items-center gap-2">
-                    <span className="shrink-0 text-[11px] font-semibold uppercase tracking-wider text-[#86868B]">
-                      Lip Gloss
-                    </span>
-                    <input
-                      type="range"
-                      min={0}
-                      max={1}
-                      step={0.05}
-                      value={config.lipGloss}
-                      onChange={(e) => onChangeConfig({ lipGloss: parseFloat(e.target.value) })}
-                      className="w-full"
-                    />
-                  </div>
-                </div>
-              </div>
-            )}
-
             {activeCategory === 'tattoos' && (
               <div className="space-y-2">
                 {/* Row 1: Universal Draggable Tattoo Stamps */}
@@ -418,7 +356,7 @@ export function CustomizerPanel({
                             onUpdateTattoo(selectedStamp.id, { color })
                             onChangeConfig({ tattooColor: color })
                           }}
-                          allowCustom
+                          customLabel="Tattoo ink"
                         />
                       </div>
 
@@ -547,13 +485,8 @@ export function CustomizerPanel({
                     ))}
                   </div>
                   {config.nosePatch && (
-                    <input
-                      type="color"
-                      aria-label="Band-Aid color"
-                      value={config.nosePatchColor}
-                      onChange={(event) => onChangeConfig({ nosePatchColor: event.target.value })}
-                      className="h-7 w-7 shrink-0 cursor-pointer rounded-full"
-                    />
+                    <StudioColorPicker label="Band-Aid color" value={config.nosePatchColor}
+                      onChange={(nosePatchColor) => onChangeConfig({ nosePatchColor })} />
                   )}
                 </fieldset>
                 {config.browBar && (
@@ -568,7 +501,7 @@ export function CustomizerPanel({
                       swatches={ACCENT_SWATCHES}
                       selected={config.eyewearColor}
                       onSelect={(eyewearColor) => onChangeConfig({ eyewearColor })}
-                      allowCustom
+                      customLabel="Eyewear color"
                     />
                   </div>
                 )}
@@ -600,16 +533,15 @@ export function CustomizerPanel({
                       swatches={ACCENT_SWATCHES}
                       selected={config.headwearColor}
                       onSelect={(headwearColor) => onChangeConfig({ headwearColor })}
-                      allowCustom
+                      customLabel="Headwear color"
                     />
                   </div>
                 )}
                 {config.headwear === 'beanie' && (
                   <div className="flex items-center gap-2 text-[11px] font-semibold text-[#52525B]">
-                    <label htmlFor="knit-binding-color">Knit binding</label>
-                    <input id="knit-binding-color" type="color" value={config.beanieTrimColor ?? config.headwearColor}
-                      className="h-7 w-7 cursor-pointer rounded-full"
-                      onChange={(event) => onChangeConfig({ beanieTrimColor: event.target.value })} />
+                    <span>Knit binding</span>
+                    <StudioColorPicker label="Knit binding" value={config.beanieTrimColor ?? config.headwearColor}
+                      onChange={(beanieTrimColor) => onChangeConfig({ beanieTrimColor })} />
                     {config.beanieTrimColor && (
                       <button onClick={() => onChangeConfig({ beanieTrimColor: null })}
                         className="rounded-full bg-[#F2F2F7] px-2 py-1">Match knit</button>
@@ -642,7 +574,7 @@ export function CustomizerPanel({
               </div>
             )}
 
-            {activeCategory === 'face' && (
+            {import.meta.env.DEV && activeCategory === 'face' && (
               <div
                 className={`grid grid-cols-2 gap-x-5 gap-y-1.5 sm:grid-cols-4 min-[900px]:grid-cols-2 ${
                   isLive ? 'pointer-events-none opacity-45' : ''
@@ -705,7 +637,7 @@ export function CustomizerPanel({
         <div className="flex items-center gap-2 pb-2">
           <span className="shrink-0 text-[11px] font-semibold text-[#52525B]">Background</span>
           <SwatchRow swatches={BG_SWATCHES} selected={config.bgColor}
-            onSelect={(bgColor) => onChangeConfig({ bgColor })} allowCustom compact />
+            onSelect={(bgColor) => onChangeConfig({ bgColor })} customLabel="Background color" compact />
         </div>
         <SavedLooks names={savedLookNames} onSave={onSaveLook} onLoad={onLoadLook} />
       </footer>

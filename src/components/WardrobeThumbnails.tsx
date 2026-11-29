@@ -2,7 +2,7 @@ import { useEffect, useRef } from 'react'
 import { useFrame } from '@react-three/fiber'
 import { useGLTF } from '@react-three/drei'
 import * as THREE from 'three'
-import { EDITION_EYEWEAR, EDITION_HEADWEAR, EYEWEAR, FACE_DETAILS, HEADWEAR, JEWELRY } from '../wardrobeCatalog'
+import { EYEWEAR, FACE_DETAILS, HEADWEAR, JEWELRY } from '../wardrobeCatalog'
 
 type CatalogItem = { id: string; product?: readonly string[] }
 const groups: [string, readonly CatalogItem[]][] = [
@@ -23,12 +23,11 @@ const catalogColors: Record<string, Record<string, string>> = {
   'eyewear-shades': { AccPrimaryMat: '#733d29' },
   'eyewear-starShades': { AccPrimaryMat: '#bb4372', AccLensStar: '#fa709b' },
   'eyewear-visor': { AccPrimaryMat: '#3f6784' },
-  ...Object.fromEntries(EDITION_HEADWEAR.map(({ id, color }) => [`headwear-${id}`, { AccFelt: color, AccFeltBinding: '#352b36' }])),
-  ...Object.fromEntries(EDITION_EYEWEAR.map(({ id, color }) => [`eyewear-${id}`, { AccPrimaryMat: color, AccLensStar: color }])),
   'detail-nosePatch': { AccPatchBase: '#de9d82' },
 }
 
 const resolution = 120
+const mismatchedPairs = new Set(['jewelry-lostKeys', 'jewelry-laundryDay', 'jewelry-rainCheck'])
 
 export function WardrobeThumbnails({ modelUrl, onThumbnail }: {
   modelUrl: string
@@ -59,7 +58,34 @@ export function WardrobeThumbnails({ modelUrl, onThumbnail }: {
         gear.add(clone)
       }
     }
-    const bounds = new THREE.Box3().setFromObject(gear, true)
+    const jewelry = key.startsWith('jewelry-')
+    const headwear = key.startsWith('headwear-')
+    const bounds = new THREE.Box3()
+    if (jewelry) {
+      const showPair = mismatchedPairs.has(key)
+      const sides = [new THREE.Box3(), new THREE.Box3()]
+      const pieces: { object: THREE.Object3D; side: number }[] = []
+      gear.traverse((object) => { if (object.userData.pendulum) object.rotation.set(0, 0, 0) })
+      gear.updateWorldMatrix(true, true)
+      gear.traverseVisible((object) => {
+        if (!(object as THREE.Mesh).isMesh) return
+        const piece = new THREE.Box3().setFromObject(object, true)
+        const side = piece.min.x + piece.max.x < 0 ? 0 : 1
+        sides[side].union(piece)
+        pieces.push({ object, side })
+      })
+      if (showPair && sides.every((side) => !side.isEmpty())) {
+        const offset = [-sides[0].max.x - 0.026, -sides[1].min.x + 0.026]
+        for (const { object, side } of pieces) object.position.x += offset[side]
+        bounds.setFromObject(gear, true)
+      } else {
+        // Frame one of a matching pair so studs and drops read at tile size.
+        for (const { object, side } of pieces) object.visible = side === 1
+        bounds.copy(sides[1])
+      }
+    } else {
+      bounds.setFromObject(gear, true)
+    }
     if (bounds.isEmpty()) return
 
     const materials = new Map<THREE.MeshStandardMaterial, THREE.MeshStandardMaterial>()
@@ -92,7 +118,9 @@ export function WardrobeThumbnails({ modelUrl, onThumbnail }: {
     const size = bounds.getSize(new THREE.Vector3())
     const radius = Math.max(size.x, size.y, size.z) * 0.56
     const camera = new THREE.OrthographicCamera(-radius, radius, radius, -radius, 0.1, 12)
-    camera.position.copy(center).add(new THREE.Vector3(key.startsWith('jewelry-') ? 0.8 : 1.25, 0.68, 4))
+    const view = jewelry ? new THREE.Vector3(1.8, 0.48, 3.4)
+      : headwear ? new THREE.Vector3(1.8, 1.48, 4) : new THREE.Vector3(0.58, 0.40, 4)
+    camera.position.copy(center).add(view)
     camera.lookAt(center)
 
     const savedTarget = gl.getRenderTarget()

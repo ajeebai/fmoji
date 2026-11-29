@@ -3,7 +3,7 @@ import { ThreeEvent, useThree } from '@react-three/fiber'
 import type { OrbitControls } from 'three-stdlib'
 import type { Mesh } from 'three'
 import type { SceneCaptureState, TattooAnchor, TattooStamp } from '../types'
-import { FaceArtMaps, renderTattooAtlas, TATTOO_CAPACITY } from '../utils/faceArtCanvas'
+import { createTattooAtlas, renderTattooAtlas, TATTOO_CAPACITY } from '../utils/faceArtCanvas'
 import {
   createTattooUniforms,
   mirrorTattooAnchor,
@@ -22,10 +22,10 @@ interface TattooDrag {
 }
 
 export function useSurfaceTattoos({
-  skin, maps, tattoos, uniforms, selectedId, editing, enabled, captureRef, onSelect, onMove,
+  skin, atlas, tattoos, uniforms, selectedId, editing, enabled, captureRef, onSelect, onMove,
 }: {
   skin: Mesh | null
-  maps: FaceArtMaps
+  atlas: ReturnType<typeof createTattooAtlas>
   tattoos: TattooStamp[]
   uniforms: ReturnType<typeof createTattooUniforms>
   selectedId: string | null
@@ -52,11 +52,11 @@ export function useSurfaceTattoos({
   })), [tattoos, neutralSkin])
 
   useEffect(() => {
-    const atlas = JSON.stringify(tattoos.map(({ kind, color }) => [kind, color]))
-    if (previousAtlas.current === atlas) return
-    previousAtlas.current = atlas
-    renderTattooAtlas(maps, tattoos)
-  }, [maps, tattoos])
+    const motifSignature = JSON.stringify(tattoos.map(({ kind, color }) => [kind, color]))
+    if (previousAtlas.current === motifSignature) return
+    previousAtlas.current = motifSignature
+    renderTattooAtlas(atlas, tattoos)
+  }, [atlas, tattoos])
 
   const sync = useCallback(() => {
     const hover = enabled && !drag.current && !captureRef.current.hideTattooGizmo ? hovered.current : null

@@ -78,11 +78,18 @@ def verify_models(output):
             support = name + "Nose" + side + "Pad"
             require("mesh" in acc_nodes.get(support, {}), f"{name} is missing its {side.lower()} nose pad")
     for item in catalog["headwear"].values():
+        if item.get("mount") == "saddle":
+            require("mesh" in acc_nodes.get(item["group"] + "Footing", {}), f"{item['label']} needs a fitted saddle")
+            continue
         crown = acc_nodes.get(item["group"] + "Felt", {})
         require("mesh" in crown and "clothSettle" in morphs(accessories, crown),
                 f"{item['label']} is missing crown movement")
         require(crown.get("extras", {}).get("sewnShell") is True, f"{item['label']} needs a joined shell")
-    for node in ("CrownPaddedFooting", "HPScalpPad", "HaloMount_1"):
+    halo_parts = [accessories["nodes"][i]["name"] for i in acc_nodes["Acc_Halo"]["children"]]
+    require(halo_parts == ["SculptedHalo"], "The floating halo should contain only its ring")
+    require(acc_nodes["Acc_CourtCapFelt"].get("extras", {}).get("openCrown") is True,
+            "The visor should leave the crown exposed")
+    for node in ("CrownPaddedFooting", "HPScalpPad"):
         require("mesh" in acc_nodes.get(node, {}), f"{node} is missing its contact geometry")
     beanie = acc_nodes["CrestBeanie"]
     require("mesh" in beanie and beanie.get("extras", {}).get("sewnShell") is True,
@@ -90,7 +97,15 @@ def verify_models(output):
     require("BeanieCuff" not in acc_nodes and "BeanieSeatLining" not in acc_nodes,
             "The beanie hem must be part of the cloth mesh")
     require(sum(name.startswith("EarCuffRail_") for name in acc_nodes) == 4, "The double-rail cuffs are incomplete")
-    print("Verified speech morphs, dental meshes, rigid anchors, layered fit data, and the bound beanie.")
+    for group in ("Acc_EarHoops", "Acc_EditorialDiscs", "Acc_PearlDrop", "Acc_ChainLink", "Acc_MoonDrop",
+                  "Acc_RibbonDrop", "Acc_DecoFan", "Acc_PrismDrop", "Acc_SafetyPin", "Acc_ChimeDrop",
+                  "Acc_LostKeys", "Acc_LaundryDay", "Acc_RainCheck"):
+        for side in ("L", "R"):
+            node = acc_nodes.get(f"{group}Swing_{side}", {})
+            motion = node.get("extras", {}).get("pendulum", [])
+            require(node.get("children") and len(motion) == 2 and 0 < motion[1] <= 0.15,
+                    f"{group} needs a fitted {side} pivot")
+    print("Verified speech morphs, accessory fit, and jewelry pivots.")
 
 
 if __name__ == "__main__":
