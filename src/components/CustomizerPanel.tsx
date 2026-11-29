@@ -26,7 +26,7 @@ import {
   TattooStamp,
   UniversalTattooKind,
 } from '../types'
-import { EYEWEAR, FACE_DETAILS, HEADWEAR, JEWELRY } from '../wardrobeCatalog'
+import { EARBUDS, EYEWEAR, FACE_DETAILS, HEADWEAR, JEWELRY } from '../wardrobeCatalog'
 import { SavedLooks } from './SavedLooks'
 import { SpeechPanel } from './SpeechPanel'
 import { StudioColorPicker } from './StudioColorPicker'
@@ -561,6 +561,9 @@ export function CustomizerPanel({
             {activeCategory === 'jewelry' && (
               <div className="space-y-1.5">
                 <div className={catalogGrid}>
+                  <WardrobeTile label={EARBUDS.label} icon={EARBUDS.icon}
+                    thumbnail={thumbnails[`jewelry-${EARBUDS.id}`]} active={config.earbuds}
+                    onClick={() => onChangeConfig({ earbuds: !config.earbuds })} />
                   {JEWELRY.map((item) => (
                     <WardrobeTile
                       key={item.id}
@@ -574,6 +577,10 @@ export function CustomizerPanel({
                 </div>
                 {hasEarringFinish && (
                   <HardwareOptions finish={config.hardwareFinish} onSelect={(hardwareFinish) => onChangeConfig({ hardwareFinish })} />
+                )}
+                {config.earbuds && (
+                  <StudioColorPicker label="Earbud color" value={config.earbudColor}
+                    onChange={(earbudColor) => onChangeConfig({ earbudColor })} />
                 )}
               </div>
             )}

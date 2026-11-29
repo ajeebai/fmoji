@@ -32,7 +32,7 @@ import { BubbleGum } from './StudioProps'
 import type { BellPerformance } from '../hooks/useServiceBell'
 
 const HEAD_MODEL_URL = '/models/fetumoji_head.glb?v=22'
-export const ACCESSORIES_MODEL_URL = '/models/fetumoji_accessories.glb?v=33'
+export const ACCESSORIES_MODEL_URL = '/models/fetumoji_accessories.glb?v=34'
 
 interface FetumojiModelProps {
   config: MemojiConfig
@@ -663,10 +663,11 @@ export function FetumojiModel({
               phys.iridescence = 0.55
             } else if (m.name === 'AccPodShell') {
               phys.clearcoat = 0.68
-              phys.clearcoatRoughness = 0.17
-              phys.iridescence = 0.28
-              phys.transmission = 0.24
-              phys.thickness = 0.062
+              phys.clearcoatRoughness = 0.14
+              phys.iridescence = 0.41
+              phys.iridescenceThicknessRange = [130, 375]
+              phys.transmission = 0.31
+              phys.thickness = 0.052
             } else if (m.name === 'AccPodChrome' || m.name === 'AccHardware') {
               phys.clearcoat = 0.48
               phys.clearcoatRoughness = 0.15
@@ -789,7 +790,7 @@ export function FetumojiModel({
       Acc_NosePatch: config.nosePatch,
       Acc_FaceGems: config.faceGems,
       Acc_BrowBar: config.browBar,
-      Acc_Headphones: config.headwear === 'headphones',
+      Acc_Headphones: config.earbuds,
       Acc_WindUpKey: config.headwear === 'windUpKey',
       Acc_Crown: config.headwear === 'crown',
       Acc_Beanie: config.headwear === 'beanie',
@@ -881,7 +882,7 @@ export function FetumojiModel({
 
     const hat = EDITION_HEADWEAR.find(({ id }) => id === config.headwear)
     if (hat) accRefs.materials[`${hat.product[0]}Shell`]?.color.set(config.headwearColor)
-    accRefs.materials.AccPodShell?.color.set(config.headwearColor)
+    accRefs.materials.AccPodShell?.color.set(config.earbudColor)
     accRefs.materials.AccWindKeyBrass?.color.set(config.headwearColor)
     const frame = EDITION_EYEWEAR.find(({ id }) => id === config.eyewear)
     if (frame) accRefs.materials[`${frame.product[0]}Frame`]?.color.set(config.eyewearColor)
@@ -922,6 +923,8 @@ export function FetumojiModel({
     config.headwear,
     config.headwearColor,
     config.earrings,
+    config.earbuds,
+    config.earbudColor,
     headRefs,
     accRefs,
     accTextures,

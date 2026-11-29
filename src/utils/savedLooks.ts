@@ -90,6 +90,7 @@ function readLook(value: unknown): LookSnapshot {
   const legacyPatchColor = config.eyewear === 'nosePatch' && config.eyewearColor !== DEFAULT_CONFIG.eyewearColor
     ? config.eyewearColor : undefined
   const wasBucketHat = config.headwear === 'bucketHat'
+  const hadHeadphones = config.headwear === 'headphones'
   return {
     config: {
       ...DEFAULT_CONFIG,
@@ -106,6 +107,8 @@ function readLook(value: unknown): LookSnapshot {
       headwear: choice(wasBucketHat ? 'feltBeret' : config.headwear, HEADWEAR.map(({ id }) => id), 'none'),
       headwearColor: color(config.headwearColor, DEFAULT_CONFIG.headwearColor),
       earrings: choice(config.earrings, JEWELRY.map(({ id }) => id), 'none'),
+      earbuds: typeof config.earbuds === 'boolean' ? config.earbuds : hadHeadphones,
+      earbudColor: color(config.earbudColor ?? (hadHeadphones ? config.headwearColor : undefined), DEFAULT_CONFIG.earbudColor),
       bubbleGum: config.bubbleGum === true,
       serviceBell: config.serviceBell === true,
       bgColor: color(config.bgColor, DEFAULT_CONFIG.bgColor),

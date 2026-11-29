@@ -2,11 +2,11 @@ import { useEffect, useRef } from 'react'
 import { useFrame } from '@react-three/fiber'
 import { useGLTF } from '@react-three/drei'
 import * as THREE from 'three'
-import { EYEWEAR, FACE_DETAILS, HEADWEAR, JEWELRY } from '../wardrobeCatalog'
+import { EARBUDS, EYEWEAR, FACE_DETAILS, HEADWEAR, JEWELRY } from '../wardrobeCatalog'
 
 type CatalogItem = { id: string; product?: readonly string[] }
 const groups: [string, readonly CatalogItem[]][] = [
-  ['headwear', HEADWEAR], ['eyewear', EYEWEAR], ['jewelry', JEWELRY], ['detail', FACE_DETAILS],
+  ['headwear', HEADWEAR], ['eyewear', EYEWEAR], ['jewelry', [EARBUDS, ...JEWELRY]], ['detail', FACE_DETAILS],
 ]
 const products = groups.flatMap(([category, items]) => items.flatMap((item) =>
   item.product ? [{ key: `${category}-${item.id}`, names: item.product }] : [],

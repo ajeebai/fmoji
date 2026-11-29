@@ -91,7 +91,7 @@ def verify_models(output):
             "The visor should leave the crown exposed")
     require("mesh" in acc_nodes.get("CrownPaddedFooting", {}), "The crown is missing its padded footing")
     for side in ("L", "R"):
-        for part in ("Shell", "Stem", "Mic", "Vent"):
+        for part in ("Shell", "Stem", "Mic", "StemInlay", "Vent", "Indicator"):
             node = f"Y2KPod{side}{part}"
             require("mesh" in acc_nodes.get(node, {}), f"{node} is missing its earbud geometry")
     require(acc_nodes.get("WindUpKeyPivot", {}).get("children") and "mesh" in acc_nodes.get("WindUpKeySeat", {}),

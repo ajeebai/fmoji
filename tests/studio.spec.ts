@@ -431,12 +431,26 @@ test('crafted accessories layer and the knit binding can be recolored', async ({
     headwear: 'beanie', beanieTrimColor: '#65729c' })
 })
 
-test('Y2K Pods equip beside Aviators and chrome hoops', async ({ page }) => {
+test('Y2K Pods migrate to Jewelry and layer with hats, glasses and earrings', async ({ page }) => {
   await instrumentScene(page)
+  await page.addInitScript(() => {
+    if (!localStorage.getItem('fetumoji.studio')) {
+      localStorage.setItem('fetumoji.studio', JSON.stringify({
+        version: 1, current: { config: { headwear: 'headphones', headwearColor: '#c6dbed' } },
+      }))
+    }
+  })
   await page.goto('/')
   await waitForModel(page)
   const pick = (name: string) => page.getByRole('button', { name, exact: true })
   await pick('Headwear').click()
+  await expect(pick('Y2K Pods')).toHaveCount(0)
+  await pick('Knit Beanie').click()
+  await pick('Jewelry').click()
+  await expect(pick('Y2K Pods')).toHaveAttribute('aria-pressed', 'true')
+  await expect(pick('Earbud color')).toBeVisible()
+  await pick('Y2K Pods').click()
+  await page.waitForFunction(() => window.studioTest.scene.getObjectByName('Acc_Headphones')?.visible === false)
   await pick('Y2K Pods').click()
   await pick('Eyewear').click()
   await pick('Aviator').click()
@@ -445,20 +459,22 @@ test('Y2K Pods equip beside Aviators and chrome hoops', async ({ page }) => {
   await page.waitForFunction(() => {
     const { scene } = window.studioTest
     const headphones = scene.getObjectByName('Acc_Headphones')
-    if (!headphones?.visible || !scene.getObjectByName('Acc_Pilot')?.visible ||
+    if (!headphones?.visible || !scene.getObjectByName('Acc_Pilot')?.visible || !scene.getObjectByName('Acc_Beanie')?.visible ||
         !scene.getObjectByName('Acc_EarHoops')?.visible) return false
     return ['L', 'R'].every((side) => {
       let translucent = false
       headphones.getObjectByName(`Y2KPod${side}Shell`)?.traverseVisible((object) => {
         const mesh = object as Mesh<import('three').BufferGeometry, import('three').MeshPhysicalMaterial>
         const material = mesh.material
-        if (material?.name === 'AccPodShell' && material.transmission > 0.2) {
+        if (material?.name === 'AccPodShell' && material.transmission > 0.2 && material.color.getHexString() === 'c6dbed') {
           translucent = true
         }
       })
-      return translucent && headphones.getObjectByName(`Y2KPod${side}Stem`)
+      return translucent && headphones.getObjectByName(`Y2KPod${side}StemInlay`)
     })
   })
+  const stored = await page.evaluate(() => JSON.parse(localStorage.getItem('fetumoji.studio')!).current.config)
+  expect(stored).toMatchObject({ headwear: 'beanie', earbuds: true, earbudColor: '#c6dbed', earrings: 'hoops', eyewear: 'pilot' })
 })
 
 test('chrome hardware and the three interactive props work with saved looks and speech', async ({ page }) => {

@@ -15,7 +15,6 @@ export const HEADWEAR = [
   { id: 'none', label: 'None' },
   { id: 'beanie', label: 'Knit Beanie', icon: '🧶', product: ['Acc_Beanie'] },
   EDITION_HEADWEAR[0],
-  { id: 'headphones', label: 'Y2K Pods', icon: '🎧', product: ['Acc_Headphones'], color: '#adc3f1' },
   { id: 'windUpKey', label: 'Wind-up Key', icon: '🗝️', product: ['Acc_WindUpKey'], color: '#b98c54' },
   { id: 'crown', label: 'Royal Crown', icon: '👑', product: ['Acc_Crown'] },
   { id: 'halo', label: 'Halo', icon: '😇', product: ['Acc_Halo'] },
@@ -41,6 +40,8 @@ export const JEWELRY = [
   { id: 'crestRings', label: 'Crest Rings', icon: '💍', product: ['Acc_CrestRings'] },
   ...EDITION_JEWELRY,
 ] as const
+
+export const EARBUDS = { id: 'earbuds', label: 'Y2K Pods', icon: '🎧', product: ['Acc_Headphones'], color: '#a9baf4' } as const
 
 export const FACE_DETAILS = [
   { id: 'nosePatch', label: 'Band-Aid', icon: '🩹', product: ['Acc_NosePatch'] },

@@ -1,4 +1,4 @@
-import { EYEWEAR, HEADWEAR, JEWELRY } from './wardrobeCatalog'
+import { EARBUDS, EYEWEAR, HEADWEAR, JEWELRY } from './wardrobeCatalog'
 import { LIGHT_OPTIONS } from './styleCatalog'
 import {
   ExpressionPreset,
@@ -83,6 +83,8 @@ export const DEFAULT_CONFIG: MemojiConfig = {
   headwearColor: '#f5b82e',
   beanieTrimColor: null,
   earrings: 'none',
+  earbuds: false,
+  earbudColor: EARBUDS.color,
   bubbleGum: false,
   serviceBell: false,
   bgMode: 'studio',
@@ -221,8 +223,8 @@ export const STYLE_VIBES: StyleVibe[] = [
       tattooColor: '#1d1d1f',
       eyewear: 'starShades',
       eyewearColor: '#ff3b5c',
-      headwear: 'headphones',
-      headwearColor: '#e5e0d5',
+      earbuds: true,
+      earbudColor: '#e5e0d5',
       earrings: 'hoopsRings',
       bgMode: 'studio',
       bgColor: '#141826',
@@ -611,6 +613,7 @@ export function generateRandomLook(): { config: MemojiConfig; presetId: string }
       headwear,
       headwearColor: pick(ACCENT_SWATCHES).color,
       earrings,
+      earbuds: Math.random() < 0.06,
       bgMode: 'studio',
       bgColor: pick(BG_SWATCHES).color,
       lighting,

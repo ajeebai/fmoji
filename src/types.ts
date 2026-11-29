@@ -83,6 +83,8 @@ export interface MemojiConfig {
   headwearColor: string
   beanieTrimColor: string | null
   earrings: EarringType
+  earbuds: boolean
+  earbudColor: string
   bubbleGum: boolean
   serviceBell: boolean
   bgMode: BackdropMode

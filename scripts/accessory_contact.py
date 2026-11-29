@@ -115,18 +115,17 @@ def ear_mount(name, x, z, skin, material, mesh_object):
 
 
 def stem_earbud(side, anchor, surfaces, casing, metal, rubber, mesh, tube, bead):
-    """Sculpt a small lobe-facing pod around the front pocket of one ear."""
+    """Seat a swept pod over the concha and guide its stem along the lobe."""
     axis = Vector((0, -1, 0))
     center = Vector((side * anchor.x, 0.43, anchor.z))
     angles = [i * tau / 56 for i in range(56)]
 
     def cut(angle, size, depth):
         c, s = cos(angle), sin(angle)
-        # A small raised corner flows into the rear sweep of the ear.
-        tip = max(0, cos(angle - 0.54)) ** 7
-        x = size * (c * 0.091 + tip * 0.014)
-        z = size * (s * 0.075 + tip * 0.016)
-        return center + Vector((side * x, 1.05 * x + z * 0.18 - depth, z))
+        tip = max(0, cos(angle - 0.47)) ** 8
+        x = size * (c * (0.074 + 0.009 * c) + tip * 0.017)
+        z = size * (s * 0.062 + tip * 0.014)
+        return center + Vector((side * x, 1.47 * x + z * 0.20 - depth, z))
 
     # Sit the raked housing just over the silicone seat. Probe the entire
     # footprint to allow for the ridge in front of the pocket.
@@ -140,16 +139,16 @@ def stem_earbud(side, anchor, surfaces, casing, metal, rubber, mesh, tube, bead)
                 offsets.append(hit.y - (p.y - center.y))
     center.y = min(offsets)
 
-    lower = [(0.39, -0.032), (0.67, -0.023), (0.86, -0.009)]
+    lower = [(0.38, -0.058), (0.64, -0.035), (0.86, -0.009)]
     points = []
     for radius, depth in lower:
         for angle in angles:
             p = cut(angle, radius, depth)
-            hit = radial_point(Vector((p.x, 0.43, p.z)), axis, surfaces, 0.009)
+            hit = radial_point(Vector((p.x, 0.43, p.z)), axis, surfaces, 0.010)
             if hit is not None:
                 p.y = min(p.y, hit.y)
             points.append(p)
-    outline = [(0.99, 0.012), (1.0, 0.027), (0.94, 0.045), (0.71, 0.062), (0.28, 0.071)]
+    outline = [(0.99, 0.006), (1.0, 0.020), (0.96, 0.032), (0.74, 0.052), (0.29, 0.064)]
     points.extend(cut(angle, radius, depth) for radius, depth in outline for angle in angles)
     count = len(angles)
     end = count * (len(lower) + len(outline) - 1)
@@ -165,18 +164,24 @@ def stem_earbud(side, anchor, surfaces, casing, metal, rubber, mesh, tube, bead)
     pod = mesh(name + "Shell", points, faces, rubber)
     pod.data.materials.append(metal)
     pod.data.materials.append(casing)
-    for face in pod.data.polygons:
-        if face.index > 1 + count * (len(lower) - 1):
-            face.material_index = 2 if face.index > 1 + count * len(lower) else 1
+    for face in pod.data.polygons[1:]:
+        ring = (face.index - 1) // count
+        if ring >= len(lower) - 1:
+            face.material_index = 1 if ring in (len(lower) - 1, len(lower)) else 2
 
     # The stem follows the outer lobe, leaving the piercing below and inboard.
-    root = cut(-0.87, 0.56, 0.047)
-    low = root + Vector((side * 0.073, -0.028, -0.166))
-    stem = [root, root.lerp(low, 0.35), root.lerp(low, 0.80), low]
-    stem_mesh = tube(name + "Stem", stem, lambda t: 0.025 - 0.010 * t, segs=16, mat=metal)
-    cap = bead(name + "Mic", low, (0.015, 0.014, 0.014), rubber)
-    vent_start = cut(0.15, 0.31, 0.072)
-    vent_end = cut(0.62, 0.57, 0.067)
-    vent = tube(name + "Vent", [vent_start, vent_start.lerp(vent_end, 0.5), vent_end], 0.007,
-                segs=10, mat=rubber)
-    return [pod, stem_mesh, cap, vent]
+    root = cut(-0.71, 0.64, 0.043)
+    low = root + Vector((side * 0.085, -0.053, -0.129))
+    stem = [root, root.lerp(low, 0.28) + Vector((side * 0.005, -0.004, 0)), root.lerp(low, 0.76), low]
+    stem_mesh = tube(name + "Stem", stem, lambda t: 0.023 - 0.011 * t, segs=16, mat=metal)
+    cap = bead(name + "Mic", low, (0.013, 0.012, 0.011), rubber)
+    spine = [root.lerp(low, t) + Vector((0, -(0.024 - 0.011 * t), 0)) for t in (0.31, 0.52, 0.77, 0.88)]
+    trim = tube(name + "StemInlay", spine, lambda t: 0.0045 + 0.0035 * sin(t * tau / 2),
+                segs=10, mat=casing)
+
+    vent_start = cut(0.05, 0.30, 0.065)
+    vent_end = cut(0.65, 0.64, 0.056)
+    vent = tube(name + "Vent", [vent_start, vent_start.lerp(vent_end, 0.5), vent_end],
+                lambda t: 0.005 + 0.003 * sin(t * tau / 2), segs=12, mat=rubber)
+    marker = bead(name + "Indicator", cut(2.05, 0.47, 0.061), (0.007, 0.004, 0.007), metal)
+    return [pod, stem_mesh, cap, trim, vent, marker]

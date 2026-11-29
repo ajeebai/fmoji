@@ -2082,10 +2082,10 @@ join_to_group("Acc_Visor", visor_parts)
 
 # --- ACCESSORY 4: FITTED Y2K STEM EARBUDS ---
 crest_max_z = max(v.co.z for v in head_obj.data.vertices)
-pod_shell = make_acc_mat("AccPodShell", wardrobe["linear_rgb"]("#adc3f1"), rough=0.24, metal=0.23, coat=0.48)
+pod_shell = make_acc_mat("AccPodShell", wardrobe["linear_rgb"]("#a9baf4"), rough=0.22, metal=0.17, coat=0.56)
 pod_chrome = make_acc_mat("AccPodChrome", (0.76, 0.80, 0.92), rough=0.15, metal=0.96, coat=0.26)
 pod_rubber = make_acc_mat("AccPodSeal", (0.038, 0.043, 0.062), rough=0.65, metal=0, coat=0.03)
-pod_anchor = Vector((ear_root_l.x + 0.122, 0, ear_root_l.z + 0.039))
+pod_anchor = Vector((ear_root_l.x + 0.041, 0, ear_root_l.z - 0.002))
 pod_parts = [
     part for side in (-1, 1) for part in contact["stem_earbud"](
         side, pod_anchor, contact_surfaces, pod_shell, pod_chrome, pod_rubber,
@@ -2742,7 +2742,7 @@ def worn_eyewear(name, weights):
 
 
 headwear_parts = {
-    "Beanie": beanie_parts, "Crown": crown_parts, "Halo": halo_parts, "Y2K Pods": pod_parts,
+    "Beanie": beanie_parts, "Crown": crown_parts, "Halo": halo_parts,
     "Wind-up key": key_parts,
     **{key: acc_groups[key][1:] for key in hat_groups},
     **{item["group"]: acc_groups[item["group"]][1:] for item in saddle_items},
@@ -2753,7 +2753,7 @@ for turn in range(1, 8):
     if any(grip.overlap(scalp) for scalp in contact_surfaces):
         raise RuntimeError("The wind-up key touches the scalp while turning")
 for prop, parts in (
-    ("Ear cuff", ear_cuffs), ("Brow bar", brow_pin), *headwear_parts.items(),
+    ("Ear cuff", ear_cuffs), ("Brow bar", brow_pin), ("Y2K Pods", pod_parts), *headwear_parts.items(),
     *((key, acc_groups[key][1:]) for key in extra_jewelry),
 ):
     for pose_name, weights in fit["FIT_POSES"].items():
@@ -2771,6 +2771,11 @@ hat_states = {
     name: [fit["tree_for"](parts, {"clothSettle": weight}) for weight in ((0, 1) if name in hat_groups else (0,))]
     for name, parts in headwear_parts.items()
 }
+pods = fit["tree_for"](pod_parts, {})
+for name, states in hat_states.items():
+    if any(pods.overlap(state) for state in states):
+        raise RuntimeError(f"Y2K Pods intersect {name}")
+wearable_states = {**hat_states, "Y2K Pods": [pods]}
 jewelry_parts = {
     "crest rings": cring_parts, "ear cuffs": ear_cuffs, "hoops": hoop_parts,
     "marble discs": disc_parts, "studs": stud_parts,
@@ -2778,27 +2783,27 @@ jewelry_parts = {
 }
 for name, parts in jewelry_parts.items():
     jewelry = fit["tree_for"](parts, {})
-    for hat, states in hat_states.items():
+    for hat, states in wearable_states.items():
         if any(state.overlap(jewelry) for state in states):
             raise RuntimeError(f"{name} intersects {hat}")
 for pose_name, weights in fit["FIT_POSES"].items():
     brow_transform = fit["placement"](anchors[brow_pin_group], weights)
     brow = fit["tree_for"](brow_pin, weights, anchors, brow_transform)
-    for hat, states in hat_states.items():
+    for hat, states in wearable_states.items():
         if any(state.overlap(brow) for state in states):
             raise RuntimeError(f"The brow bar intersects {hat} in {pose_name}")
     for name in eyewear_groups:
         for points, faces in worn_eyewear(name, weights):
             worn = BVHTree.FromPolygons(points, faces)
-            for hat, states in hat_states.items():
+            for hat, states in wearable_states.items():
                 if any(state.overlap(worn) for state in states):
                     raise RuntimeError(f"{name} intersects {hat} in {pose_name}")
-print("Headwear layers: clear of visible jewelry, the brow bar, and fitted eyewear")
+print("Wearable layers: clear of visible jewelry, the brow bar, and fitted eyewear")
 
 # Check the four corners and axes of the intended swing range. Keep the earlobe
 # contact beyond the pivot's hardware fixed and shorten any swing that would clip.
 scalps = [fit["tree_for"]([head_obj], weights) for weights in fit["FIT_POSES"].values()]
-visible_hats = [state for states in hat_states.values() for state in states]
+visible_wearables = [state for states in wearable_states.values() for state in states]
 for swing in pendulums:
     origin = swing["origin"]
     points, faces = fit["face_geometry"](swing["parts"], {})
@@ -2809,7 +2814,7 @@ for swing in pendulums:
             turn = Matrix.Rotation(pitch, 3, 'X') @ Matrix.Rotation(-roll, 3, 'Y')
             moved = [origin + turn @ (p - origin) for p in points]
             motion = BVHTree.FromPolygons(moved, free_faces)
-            if any(motion.overlap(body) for body in (*scalps, *visible_hats)):
+            if any(motion.overlap(body) for body in (*scalps, *visible_wearables)):
                 break
         else:
             break
