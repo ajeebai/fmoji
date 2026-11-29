@@ -126,7 +126,7 @@ def make_hats(edition, center, surfaces, material, join, make_shell):
     return [product["group"] for product in edition.values()]
 
 
-def make_frames(edition, xcenter, depth, zcenter, ear, tube, join, material, lens_clear):
+def make_frames(edition, xcenter, depth, zcenter, curved_temple, tube, join, material, lens_clear):
     for item in edition.values():
         group = item["group"]
         rx, rz = item["size"]
@@ -190,11 +190,8 @@ def make_frames(edition, xcenter, depth, zcenter, ear, tube, join, material, len
                 for point in outline[3:12:4]:
                     parts.append(bead(group + "Sprocket", point + Vector((0,-rim,0)),
                                       (0.013, 0.009, 0.012), accent, facets=True))
-            control = [hinge, Vector((side*0.685, -1.17, hinge.z+0.038)),
-                       Vector((side*(ear.x+0.031), ear.y-0.11, ear.z+0.083)),
-                       Vector((side*(ear.x+0.041), ear.y+0.10, ear.z+0.059)),
-                       Vector((side*(ear.x-0.016), ear.y+0.25, ear.z-0.087))]
-            parts.append(temple_arm(group + f"Arm_{side}", control, lambda t: rim * (0.9 - 0.40*t), 10, frame, tube))
+            parts.append(curved_temple(group + f"Arm_{side}", hinge, side, lambda t: rim * (0.9 - 0.40*t),
+                                       segs=10, mat=frame))
         def bridge_curve(height, rise):
             left, right = [min(rail, key=lambda p: 0.50 * abs(p.x) + abs(p.z - height)) for rail in seats]
             return [left.lerp(right, i / 18) + Vector((0, -0.023, rise)) * math.sin(i * math.pi / 18)

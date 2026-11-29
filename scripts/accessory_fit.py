@@ -93,6 +93,10 @@ def seat_temple_arms(parts, offsets, scenarios, anchor):
                 transform = placement(anchor, weights)
                 for lift in lifts:
                     for i, point in enumerate(worn(transform, lift)):
+                        # Once the hook crosses above the pinna, a side ray sees
+                        # the outside of the ear. The hook is seated behind it.
+                        if stations[i // section] > 0.10:
+                            continue
                         hit, _, _, _ = layers["skin"].ray_cast(
                             Vector((side * 2.2, point.y, point.z)), -outward, 2.2,
                         )
@@ -111,8 +115,13 @@ def seat_temple_arms(parts, offsets, scenarios, anchor):
         for pose, weights, layers in scenarios:
             transform = placement(anchor, weights)
             for lift in lifts:
-                if BVHTree.FromPolygons(worn(transform, lift), faces).overlap(layers["skin"]):
+                worn_points = worn(transform, lift)
+                if BVHTree.FromPolygons(worn_points, faces).overlap(layers["skin"]):
                     raise RuntimeError(f"{arm.name} intersects the head in {pose}")
+                for tip in worn_points[-section:]:
+                    ear, _, _, _ = layers["skin"].ray_cast(Vector((side * 2.2, tip.y, tip.z)), -outward, 2.2)
+                    if ear is None or (ear - tip).dot(outward) < 0.035:
+                        raise RuntimeError(f"{arm.name} tip is exposed on the outside of the ear in {pose}")
         for vertex, point in zip(arm.data.vertices, points):
             vertex.co = inverse @ point
         arm.data.update()

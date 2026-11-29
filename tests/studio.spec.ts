@@ -695,10 +695,11 @@ test('a continuous cap shell settles and layered eyewear stays seated', async ({
   })
 
   const readFit = () => page.evaluate(() => {
-    const { scene } = window.studioTest
+    const { scene, raycaster } = window.studioTest
     const frame = scene.getObjectByName('Acc_Catline')!
     const arm = frame.children.find((obj) => obj.name.includes('Arm_1')) as Mesh
     const pad = frame.children.find((obj) => obj.name.endsWith('NoseRightPad')) as Mesh
+    const skin = scene.getObjectByName('FetumojiHead_1') as Mesh
     const point = frame.position.clone()
     const meshZ = (mesh: Mesh, heel = false) => {
       const geometry = mesh.geometry.attributes.position
@@ -708,12 +709,25 @@ test('a continuous cap shell settles and layered eyewear stays seated', async ({
       }
       return mesh.localToWorld(mesh.getVertexPosition(index, point)).z
     }
-    return { front: frame.position.z, pad: meshZ(pad), heel: meshZ(arm, true) }
+    const vertices = arm.geometry.attributes.position
+    let tip = 0
+    for (let i = 1; i < vertices.count; i++) {
+      if (vertices.getY(i) < vertices.getY(tip)) tip = i
+    }
+    const tipPosition = arm.localToWorld(arm.getVertexPosition(tip, point.clone()))
+    const previousRay = raycaster.ray.clone()
+    raycaster.set(tipPosition.clone().add(point.clone().set(1, 0, 0)), point.clone().set(-1, 0, 0))
+    const ear = raycaster.intersectObject(skin)[0]
+    raycaster.ray.copy(previousRay)
+    return { front: frame.position.z, pad: meshZ(pad), heel: meshZ(arm, true),
+      earCover: ear ? ear.point.x - tipPosition.x : 0 }
   })
   const bare = await readFit()
+  expect(bare.earCover).toBeGreaterThan(0.025)
   await pick('Band-Aid').click()
   await expect.poll(async () => (await readFit()).front).toBeGreaterThan(bare.front + 0.008)
   const layered = await readFit()
+  expect(layered.earCover).toBeGreaterThan(0.025)
   expect(Math.abs(layered.pad - bare.pad)).toBeLessThan(0.004)
   expect(Math.abs(layered.heel - bare.heel)).toBeLessThan(0.005)
 })

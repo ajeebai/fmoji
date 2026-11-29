@@ -29,7 +29,7 @@ import type { SpeechDrive } from '../speech/visemes'
 import { AnimeFxProps } from './AnimeFxProps'
 
 const HEAD_MODEL_URL = '/models/fetumoji_head.glb?v=22'
-export const ACCESSORIES_MODEL_URL = '/models/fetumoji_accessories.glb?v=30'
+export const ACCESSORIES_MODEL_URL = '/models/fetumoji_accessories.glb?v=31'
 
 interface FetumojiModelProps {
   config: MemojiConfig

@@ -1837,7 +1837,18 @@ def create_tube(name, points, radius_fn, segs=16, mat=None, closed=False, fixed_
         obj.data.materials.append(mat)
     return obj
 
-def curved_temple(name, points, radius, *, segs, mat):
+def curved_temple(name, hinge, side, radius, *, segs, mat):
+    outer = abs(hinge.x)
+    approach = min(0.82, outer + 0.17)
+    points = [hinge, Vector((side * approach, hinge.y * 0.6 + temple_l.y * 0.4, hinge.z + 0.022)),
+              Vector((side * (temple_l.x + 0.046), temple_l.y + 0.06,
+                      (hinge.z + ear_top_l.z + 0.10) * 0.5))]
+    # Sampled on the sculpt: climb over the upper rim, then turn inward and
+    # descend in the gap between the rear of the ear and the scalp.
+    points.extend(Vector((side * (ear_top_l.x + x), ear_top_l.y + y, ear_top_l.z + z)) for x, y, z in (
+        (0.080, 0.077, 0.112), (0.146, 0.274, 0.131), (0.184, 0.385, 0.126),
+        (0.174, 0.397, 0.083), (0.143, 0.391, 0.019), (0.095, 0.371, -0.080),
+    ))
     return wardrobe["temple_arm"](name, points, radius, segs, mat, create_tube)
 
 
@@ -1929,17 +1940,11 @@ for side in (-1.0, 1.0):
     lens.data.materials.append(mat_acc_lens_clear)
     g_round_parts.append(lens)
 
-    # Contoured temple arm sweeping from outer rim smoothly over the top of the pointed ear!
     outer_x = side * (gl_x + gl_r)
     outer_y = gl_y + 0.065 * ((abs(outer_x) - 0.15) ** 2)
-    temple_pts = [
-        Vector((outer_x, outer_y, gl_z + 0.03)),
-        Vector((side * (temple_l.x + 0.06), (outer_y + temple_l.y) * 0.5, gl_z + 0.04)),
-        Vector((side * (temple_l.x + 0.05), temple_l.y + 0.18, gl_z + 0.03)),
-        Vector((side * (ear_top_l.x + 0.02), ear_top_l.y + 0.08, ear_top_l.z + 0.08)),
-        Vector((side * (ear_top_l.x - 0.02), ear_top_l.y + 0.30, ear_top_l.z - 0.06)),
-    ]
-    g_round_parts.append(curved_temple(f"RoundArm_{side}", temple_pts, lambda t: 0.020 - 0.004 * t, segs=12, mat=mat_acc_frame))
+    hinge = Vector((outer_x, outer_y, gl_z + 0.03))
+    g_round_parts.append(curved_temple(f"RoundArm_{side}", hinge, side,
+                                       lambda t: 0.020 - 0.004 * t, segs=12, mat=mat_acc_frame))
 
 # Curved saddle nose bridge resting cleanly on nose_bridge!
 bridge_pts = []
@@ -1998,14 +2003,9 @@ for side in (-1.0, 1.0):
 
     # Thick sculpted tapered Wayfarer temple arms hugging the temples cleanly!
     p_hinge = wayfarer_point(side, 0.06 if side > 0 else 0.44)
-    arm_pts = [
-        p_hinge + Vector((side * 0.01, 0.01, 0.04)),
-        Vector((side * (temple_l.x + 0.075), (p_hinge.y + temple_l.y) * 0.5, sh_z + 0.08)),
-        Vector((side * (temple_l.x + 0.06), temple_l.y + 0.16, sh_z + 0.06)),
-        Vector((side * (ear_top_l.x + 0.025), ear_top_l.y + 0.08, ear_top_l.z + 0.08)),
-        Vector((side * (ear_top_l.x - 0.02), ear_top_l.y + 0.32, ear_top_l.z - 0.08)),
-    ]
-    shades_parts.append(curved_temple(f"ShadesArm_{side}", arm_pts, lambda t: 0.036 - 0.014 * t, segs=12, mat=mat_acc_frame))
+    hinge = p_hinge + Vector((side * 0.01, 0.01, 0.04))
+    shades_parts.append(curved_temple(f"ShadesArm_{side}", hinge, side,
+                                      lambda t: 0.036 - 0.014 * t, segs=12, mat=mat_acc_frame))
 
     # Metallic Wayfarer hinge pin accent
     bpy.ops.mesh.primitive_uv_sphere_add(segments=12, ring_count=8, radius=0.022, location=p_hinge + Vector((0, -0.035, 0.045)))
@@ -2508,13 +2508,8 @@ for side in (-1.0, 1.0):
 
     # Delicate metallic temple arms
     outer_p = star_lens_point(side, 0.0 if side > 0 else 0.5)
-    s_arm = [
-        outer_p,
-        Vector((side * (temple_l.x + 0.07), (outer_p.y + temple_l.y) * 0.5, st_z + 0.04)),
-        Vector((side * (ear_top_l.x + 0.02), ear_top_l.y + 0.06, ear_top_l.z + 0.08)),
-        Vector((side * (ear_top_l.x - 0.02), ear_top_l.y + 0.28, ear_top_l.z - 0.05)),
-    ]
-    star_sh_parts.append(curved_temple(f"StarArm_{side}", s_arm, lambda t: 0.018 - t * 0.004, segs=10, mat=mat_acc_gold))
+    star_sh_parts.append(curved_temple(f"StarArm_{side}", outer_p, side,
+                                       lambda t: 0.018 - t * 0.004, segs=10, mat=mat_acc_gold))
 
 st_bridge = [
     Vector((-0.14, nose_bridge.y - 0.08, st_z + 0.04)),
@@ -2591,14 +2586,8 @@ for side in (-1.0, 1.0):
     browline_parts.append(lens_obj)
 
     outer = outline[0]
-    arm = [
-        outer,
-        Vector((side * 0.70, -1.16, gl_z + 0.046)),
-        Vector((side * (ear_top_l.x + 0.060), ear_top_l.y, ear_top_l.z + 0.074)),
-        Vector((side * (ear_top_l.x + 0.033), ear_top_l.y + 0.20, ear_top_l.z - 0.046)),
-    ]
-    browline_parts.append(curved_temple(f"BrowlineArm_{side}", arm,
-                                     lambda t: 0.023 - t * 0.008, segs=10, mat=mat_acc_frame))
+    browline_parts.append(curved_temple(f"BrowlineArm_{side}", outer, side,
+                                        lambda t: 0.023 - t * 0.008, segs=10, mat=mat_acc_frame))
     rivet = outer + Vector((0.0, -0.017, 0.022))
     bpy.ops.mesh.primitive_uv_sphere_add(segments=12, ring_count=8, radius=0.019, location=rivet)
     pin = bpy.context.active_object
@@ -2665,7 +2654,7 @@ for side in (-1.0, 1.0):
         ))
 join_to_group("Acc_EarCuffs", ear_cuffs)
 new_frames = wardrobe["make_frames"](
-    edition["eyewear"], gl_x, gl_y, gl_z, ear_top_l,
+    edition["eyewear"], gl_x, gl_y, gl_z, curved_temple,
     create_tube, join_to_group, make_acc_mat, mat_acc_lens_clear,
 )
 extra_jewelry = wardrobe["make_jewelry"](
