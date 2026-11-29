@@ -1,16 +1,11 @@
 import * as THREE from 'three'
 import { MakeupStyle, TattooStamp, UniversalTattooKind } from '../types'
 
-/**
- * 1) MAKEUP & LIP GLOSS ATLAS (planar front-face basis projection with safe transparent border):
- *    u = pos.x / 1.50 + 0.5
- *    v = (pos.y + 0.92) / 1.50  -> canvasY = (1 - v) * 1024
- *
- * 2) UNIVERSAL DRAGGABLE TATTOO ATLAS (seamless cylindrical/spherical surface projection!):
- *    theta = atan2(pos.x, max(0.02, pos.z))
- *    u = theta / 2.50 + 0.5     (wraps smoothly from right temple/cheek -> nose -> left cheek/temple!)
- *    v = (pos.y + 0.92) / 1.84  (covers chin -> lips -> cheeks -> eyes -> forehead cleanly!)
- */
+// Makeup and finish are painted on a planar projection with a transparent border.
+export const TATTOO_CAPACITY = 6
+const TATTOO_TILE = 128
+const TATTOO_COLUMNS = 3
+const TATTOO_ROWS = 2
 const SIZE = 1024
 const EYE_L_X = 656
 const EYE_R_X = 368
@@ -22,14 +17,6 @@ const CHEEK_R_X = 276
 const CHEEK_Y = 678
 const MOUTH_X = 512
 const MOUTH_Y = 804
-
-/** Exact inverse projection matching our GLSL cylindrical basis-space tattoo shader */
-export function localPointToSurfaceUV(p: THREE.Vector3): { u: number; v: number } {
-  const theta = Math.atan2(p.x, Math.max(0.02, p.z))
-  const u = THREE.MathUtils.clamp(theta / 2.5 + 0.5, 0.08, 0.92)
-  const v = THREE.MathUtils.clamp((p.y + 0.92) / 1.84, 0.08, 0.90)
-  return { u, v }
-}
 
 function hexToRgba(hex: string, alpha: number): string {
   const c = new THREE.Color(hex)
@@ -95,7 +82,21 @@ function drawLipMask(
   ctx.restore()
 }
 
-/** Draws any of our 9 universal draggable tattoo motifs centered at (0, 0) at base radius ~44px */
+// Line-art and solid stamps use the same coordinate frame as the original motifs.
+const ADDITIONAL_INK: Partial<Record<UniversalTattooKind, { fill?: string; line?: string }>> = {
+  daisy: { fill: 'M 0 -7 C -22 -22 -11 -42 0 -37 C 11 -42 23 -23 0 -7 M 7 0 C 23 -24 43 -11 37 0 C 43 11 25 24 7 0 M 0 7 C 24 23 11 41 0 37 C -11 41 -24 23 0 7 M -7 0 C -25 24 -43 11 -37 0 C -43 -11 -24 -24 -7 0', line: 'M 6 0 A 6 6 0 1 0 -6 0 A 6 6 0 1 0 6 0' },
+  diamond: { line: 'M 0 -42 L 28 -17 L 0 34 L -28 -17 Z M -28 -17 H 28 M 0 -42 L -12 -17 L 0 34 L 12 -17 Z M 34 6 V 20 M 27 13 H 41' },
+  wave: { line: 'M -44 10 C -17 10 -14 -23 7 -27 C 24 -30 27 -10 11 -6 C 20 -1 31 0 42 -3 M -45 24 C -21 26 -14 5 4 7 C 17 9 21 22 39 20' },
+  comet: { fill: 'M 16 -38 L 21 -19 L 42 -19 L 27 -7 L 33 12 L 16 2 L 0 12 L 4 -7 L -11 -19 L 10 -19 Z', line: 'M -9 2 L -39 26 M 6 12 L -22 38 M -19 -9 L -46 9' },
+  ivy: { fill: 'M -8 16 C -34 18 -37 -2 -37 -18 C -16 -13 -2 -1 -8 16 M 6 -1 C 3 -24 18 -31 40 -34 C 34 -15 22 -1 6 -1 M 14 -15 C -3 -25 1 -39 13 -47 C 20 -35 26 -22 14 -15', line: 'M -30 35 Q 10 17 23 -31' },
+  sunburst: { line: 'M 16 0 A 16 16 0 1 0 -16 0 A 16 16 0 1 0 16 0 M 0 -27 V -43 M 0 27 V 43 M -27 0 H -43 M 27 0 H 43 M -21 -21 L -31 -31 M 21 -21 L 31 -31 M -21 21 L -31 31 M 21 21 L 31 31' },
+  bow: { line: 'M -4 -5 C -38 -40 -45 -1 -25 4 L -4 2 M 4 -5 C 38 -40 45 -1 25 4 L 4 2 M -2 5 Q -5 24 -21 38 M 2 5 Q 5 24 21 38 M -5 -6 Q 0 -9 5 -6 L 5 6 Q 0 10 -5 6 Z' },
+  wing: { line: 'M -37 28 Q -40 -3 40 -36 Q 37 -21 4 -9 Q 29 -18 34 -16 Q 25 -2 1 6 Q 21 0 23 4 Q 18 15 -4 20 Q 10 16 10 24 Q -13 42 -37 28 Z' },
+  cherry: { fill: 'M -3 24 A 16 16 0 1 1 -35 24 A 16 16 0 1 1 -3 24 M 33 16 A 16 16 0 1 1 1 16 A 16 16 0 1 1 33 16 M 5 -35 Q 27 -48 41 -34 Q 24 -23 5 -35', line: 'M -19 15 Q 5 -4 5 -35 Q 6 -8 17 13' },
+  orbitInk: { line: 'M 22 0 A 22 22 0 1 0 -22 0 A 22 22 0 1 0 22 0 M -14 -13 C -52 5 -51 21 -14 17 C 18 13 51 -3 45 -12 C 42 -17 28 -15 19 -12 M 34 19 V 33 M 27 26 H 41' },
+}
+
+/** Draw a draggable tattoo centered at (0, 0). */
 function drawUniversalMotif(
   ctx: CanvasRenderingContext2D,
   kind: UniversalTattooKind,
@@ -107,6 +108,14 @@ function drawUniversalMotif(
   ctx.strokeStyle = ink
   ctx.lineCap = 'round'
   ctx.lineJoin = 'round'
+
+  const addition = ADDITIONAL_INK[kind]
+  if (addition) {
+    ctx.lineWidth = 4
+    if (addition.fill) ctx.fill(new Path2D(addition.fill))
+    if (addition.line) ctx.stroke(new Path2D(addition.line))
+    return
+  }
 
   if (kind === 'star') {
     drawFourPointStar(ctx, 0, 0, 36, 9.5, 0)
@@ -253,8 +262,8 @@ export function createFaceArtMaps(): FaceArtMaps {
   finishCanvas.height = SIZE
 
   const tattooCanvas = document.createElement('canvas')
-  tattooCanvas.width = SIZE
-  tattooCanvas.height = SIZE
+  tattooCanvas.width = TATTOO_TILE * TATTOO_COLUMNS
+  tattooCanvas.height = TATTOO_TILE * TATTOO_ROWS
 
   const colorTex = new THREE.CanvasTexture(colorCanvas)
   colorTex.colorSpace = THREE.SRGBColorSpace
@@ -274,6 +283,69 @@ export function createFaceArtMaps(): FaceArtMaps {
   tattooTex.wrapT = THREE.ClampToEdgeWrapping
 
   return { colorCanvas, finishCanvas, tattooCanvas, colorTex, finishTex, tattooTex }
+}
+
+function drawEditionMakeup(ctx: CanvasRenderingContext2D, finish: CanvasRenderingContext2D, style: MakeupStyle, color: string) {
+  const ink = hexToRgba(color, 0.92)
+  if (style === 'ombréLip') {
+    drawLipMask(ctx, hexToRgba(color, 0.42), 11, 0.99, 0.87)
+    drawLipMask(ctx, ink, 9, 0.58, 0.62)
+    drawLipMask(finish, 'rgb(232, 74, 0)', 10, 0.91, 0.72)
+    return
+  }
+  if (style === 'watercolor' || style === 'sunburn') {
+    const spread = style === 'sunburn'
+    const patches = spread ? [[NOSE_X, NOSE_Y+58, 270, 42]] :
+      [[CHEEK_L_X, CHEEK_Y-28, 92, 53], [CHEEK_R_X, CHEEK_Y-28, 92, 53]]
+    ctx.save()
+    ctx.filter = spread ? 'blur(24px)' : 'blur(19px)'
+    ctx.fillStyle = hexToRgba(color, 0.66)
+    for (const [x,y,rx,ry] of patches) {
+      ctx.beginPath()
+      ctx.ellipse(x,y,rx,ry,0,0,Math.PI*2)
+      ctx.fill()
+    }
+    ctx.restore()
+    return
+  }
+
+  for (const side of [-1, 1]) {
+    const ex = side > 0 ? EYE_L_X : EYE_R_X
+    ctx.save()
+    ctx.translate(ex, EYE_Y)
+    ctx.scale(side, 1)
+    ctx.lineCap = 'round'
+    ctx.lineJoin = 'round'
+    ctx.strokeStyle = ink
+    ctx.fillStyle = ink
+    if (style === 'graphicLiner') {
+      ctx.fill(new Path2D('M -69 -29 Q 12 -83 104 -68 L 137 -102 L 113 -54 Q 37 -44 -69 -21 Z'))
+    } else if (style === 'floatingCrease') {
+      ctx.lineWidth = 8
+      ctx.stroke(new Path2D('M -62 -71 Q 39 -129 113 -74 M 101 -52 L 131 -67'))
+    } else if (style === 'sugarDots') {
+      for (const [x,y,r] of [[50,76,7],[78,94,5],[111,70,8],[126,94,4],[94,124,4]]) {
+        ctx.beginPath()
+        ctx.arc(x,y,r,0,Math.PI*2)
+        ctx.fill()
+      }
+    } else if (style === 'electricTears') {
+      ctx.fill(new Path2D('M 45 58 L 82 61 L 56 106 L 74 105 L 32 161 L 42 113 L 24 113 Z'))
+    } else if (style === 'innerGlow') {
+      ctx.fillStyle = hexToRgba(color, 0.72)
+      drawFourPointStar(ctx, -76, 34, 21, 6)
+      drawFourPointStar(ctx, -56, 52, 11, 3)
+    } else if (style === 'bottomLash') {
+      ctx.lineWidth = 8
+      ctx.stroke(new Path2D('M -34 48 Q 49 77 132 24 M 72 53 L 87 75 M 94 44 L 115 63 M 115 32 L 139 45'))
+    } else if (style === 'chromeStripe') {
+      ctx.lineWidth = 12
+      ctx.stroke(new Path2D('M -4 -87 L 64 -112 L 126 -108'))
+      ctx.lineWidth = 5
+      ctx.stroke(new Path2D('M 47 63 L 95 50 L 129 25'))
+    }
+    ctx.restore()
+  }
 }
 
 /**
@@ -435,6 +507,8 @@ export function renderMakeupArt(
     }
     drawLipMask(ctx, hexToRgba(makeupColor, 0.42), 12, 0.95, 0.95)
     drawLipMask(fctx, 'rgb(255, 210, 0)', 12, 1.0, 1.0)
+  } else if (makeup !== 'none') {
+    drawEditionMakeup(ctx, fctx, makeup, makeupColor)
   }
 
   // Enforce clean 16px transparent margin so edge clamping can NEVER smear pixels!
@@ -447,79 +521,17 @@ export function renderMakeupArt(
   maps.finishTex.needsUpdate = true
 }
 
-/**
- * Paints ALL draggable surface-conformal Universal Tattoos onto the 1024×1024 cylindrical atlas!
- * Supports live 60fps frictional drag override + subtle surface-conformal selection halo.
- */
-export function renderTattooAtlas(
-  maps: FaceArtMaps,
-  tattoos: TattooStamp[],
-  opts?: {
-    activeId?: string | null
-    hoveredId?: string | null
-    showGizmo?: boolean
-    dragOverride?: { id: string; u: number; v: number } | null
-  }
-): void {
+/** Paint the motifs once. Position, scale, rotation and selection are shader uniforms. */
+export function renderTattooAtlas(maps: FaceArtMaps, tattoos: TattooStamp[]): void {
   const ctx = maps.tattooCanvas.getContext('2d')!
-  ctx.clearRect(0, 0, SIZE, SIZE)
-
-  if (tattoos.length === 0) {
-    maps.tattooTex.needsUpdate = true
-    return
-  }
-
-  const activeId = opts?.activeId ?? null
-  const hoveredId = opts?.hoveredId ?? null
-  const showGizmo = Boolean(opts?.showGizmo)
-  const dragOverride = opts?.dragOverride ?? null
-
-  for (const stamp of tattoos) {
-    const u = dragOverride && dragOverride.id === stamp.id ? dragOverride.u : stamp.u
-    const v = dragOverride && dragOverride.id === stamp.id ? dragOverride.v : stamp.v
-    const isHighlight = showGizmo && (stamp.id === activeId || stamp.id === hoveredId)
-
-    const drawInstance = (iu: number, iv: number, flipX: boolean) => {
-      const cx = iu * SIZE
-      const cy = (1 - iv) * SIZE
-      const rad = (stamp.rotation * Math.PI) / 180
-
-      ctx.save()
-      ctx.translate(cx, cy)
-      ctx.rotate(flipX ? -rad : rad)
-      ctx.scale(stamp.size * (flipX ? -1 : 1), stamp.size)
-      drawUniversalMotif(ctx, stamp.kind, stamp.color)
-      ctx.restore()
-
-      // Subtle conformal drag-handle ring right on the 3D skin (ONLY while hovering/editing in Tattoos tab!)
-      if (isHighlight && !flipX) {
-        ctx.save()
-        ctx.translate(cx, cy)
-        const ringR = Math.max(38, 48 * stamp.size)
-        ctx.strokeStyle =
-          dragOverride?.id === stamp.id
-            ? 'rgba(0, 122, 255, 0.85)'
-            : 'rgba(0, 122, 255, 0.45)'
-        ctx.lineWidth = dragOverride?.id === stamp.id ? 4.5 : 3
-        ctx.setLineDash([10, 8])
-        ctx.beginPath()
-        ctx.arc(0, 0, ringR, 0, Math.PI * 2)
-        ctx.stroke()
-        ctx.restore()
-      }
-    }
-
-    drawInstance(u, v, false)
-    if (stamp.mirrored && Math.abs(u - 0.5) > 0.025) {
-      drawInstance(1 - u, v, true)
-    }
-  }
-
-  // Enforce clean 14px transparent edge border (prevents any texture-edge clamp artifacts!)
-  ctx.clearRect(0, 0, SIZE, 14)
-  ctx.clearRect(0, SIZE - 14, SIZE, 14)
-  ctx.clearRect(0, 0, 14, SIZE)
-  ctx.clearRect(SIZE - 14, 0, 14, SIZE)
-
+  ctx.clearRect(0, 0, maps.tattooCanvas.width, maps.tattooCanvas.height)
+  tattoos.slice(0, TATTOO_CAPACITY).forEach((stamp, index) => {
+    const column = index % TATTOO_COLUMNS
+    const row = TATTOO_ROWS - 1 - Math.floor(index / TATTOO_COLUMNS)
+    ctx.save()
+    ctx.translate((column + 0.5) * TATTOO_TILE, (row + 0.5) * TATTOO_TILE)
+    drawUniversalMotif(ctx, stamp.kind, stamp.color)
+    ctx.restore()
+  })
   maps.tattooTex.needsUpdate = true
 }

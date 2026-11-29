@@ -36,13 +36,24 @@ export function isDarkColor(hex: string): boolean {
   return lum < 0.5
 }
 
-export function buildBackdropCss(_mode: BackdropMode, hex: string): { bg: string; isDark: boolean } {
-  // Studio mode: Apple-style smooth radial cyclorama highlight + subtle edge vignette from ANY color!
-  const dark = isDarkColor(hex)
-  const center = shiftBrightness(hex, dark ? 0.14 : 0.35)
-  const edge = shiftBrightness(hex, dark ? -0.35 : -0.09)
+export function studioBackdrop(hex: string) {
+  const isDark = isDarkColor(hex)
   return {
-    bg: `radial-gradient(circle at 50% 42%, ${center} 0%, ${hex} 62%, ${edge} 100%)`,
-    isDark: dark,
+    x: 0.5,
+    y: 0.42,
+    stops: [
+      [0, shiftBrightness(hex, isDark ? 0.14 : 0.35)],
+      [0.62, hex],
+      [1, shiftBrightness(hex, isDark ? -0.35 : -0.09)],
+    ] as const,
+    isDark,
+  }
+}
+
+export function buildBackdropCss(_mode: BackdropMode, hex: string): { bg: string; isDark: boolean } {
+  const { x, y, stops, isDark } = studioBackdrop(hex)
+  return {
+    bg: `radial-gradient(circle at ${x * 100}% ${y * 100}%, ${stops.map(([offset, color]) => `${color} ${offset * 100}%`).join(', ')})`,
+    isDark,
   }
 }

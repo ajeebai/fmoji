@@ -181,80 +181,26 @@ export function createMarblePearlTextures(): PBRTextureSet {
   }
 }
 
-/**
- * Chunky interlocking V-stitch knitted wool yarn texture for Crest Beanie!
- */
-export function createChunkyKnitTextures(): PBRTextureSet {
-  const size = 512
-  const cCanvas = document.createElement('canvas')
-  cCanvas.width = size
-  cCanvas.height = size
-  const cctx = cCanvas.getContext('2d')!
-  const cImg = cctx.createImageData(size, size)
-
-  const bCanvas = document.createElement('canvas')
-  bCanvas.width = size
-  bCanvas.height = size
-  const bctx = bCanvas.getContext('2d')!
-  const bImg = bctx.createImageData(size, size)
-
-  const rCanvas = document.createElement('canvas')
-  rCanvas.width = size
-  rCanvas.height = size
-  const rctx = rCanvas.getContext('2d')!
-  const rImg = rctx.createImageData(size, size)
-
+/** Fine wool fibers for the sculpted knit. The stitches themselves are mesh geometry. */
+export function createWoolFiberTextures(): PBRTextureSet {
+  const size = 128
+  const canvas = document.createElement('canvas')
+  canvas.width = canvas.height = size
+  const ctx = canvas.getContext('2d')!
+  const pixels = ctx.createImageData(size, size)
   const rand = makeSeededRand(9012)
-  const cols = 16
-  const rows = 22
-
   for (let y = 0; y < size; y++) {
-    const vy = (y / size) * rows
     for (let x = 0; x < size; x++) {
-      const vx = (x / size) * cols
-      const cx = (vx % 1) - 0.5 // -0.5..0.5 across a knit wale column
-      const ribShade = 0.5 + 0.5 * Math.cos((vx * 0.5) * Math.PI * 2) // thick ribbed vertical ridges
-      // Interlocking V-loop knit stitch profile
-      const chevron = (vy + Math.abs(cx) * 1.45) % 1
-      const yarnArc = Math.sin(chevron * Math.PI)
-      const colWall = Math.cos(cx * Math.PI * 1.75)
-      const fiberNoise = (rand() - 0.5) * 0.14
-      const height = THREE.MathUtils.clamp(
-        0.16 + yarnArc * Math.max(0, colWall) * 0.72 + ribShade * 0.16 + fiberNoise,
-        0,
-        1
-      )
-
-      const idx = (y * size + x) * 4
-      // Neutral luminance multiplier so any headwearColor dyes the yarn cleanly!
-      const colVal = Math.round(145 + height * 110)
-      cImg.data[idx] = colVal
-      cImg.data[idx + 1] = colVal
-      cImg.data[idx + 2] = colVal
-      cImg.data[idx + 3] = 255
-
-      const bVal = Math.round(height * 255)
-      bImg.data[idx] = bVal
-      bImg.data[idx + 1] = bVal
-      bImg.data[idx + 2] = bVal
-      bImg.data[idx + 3] = 255
-
-      const rVal = Math.round(215 + (1 - height) * 38)
-      rImg.data[idx] = rVal
-      rImg.data[idx + 1] = rVal
-      rImg.data[idx + 2] = rVal
-      rImg.data[idx + 3] = 255
+      const fiber = Math.sin((x * 0.74 + y * 0.21) * Math.PI)
+      const tone = Math.round(242 + fiber * 3 + (rand() - 0.5) * 10)
+      const offset = (y * size + x) * 4
+      pixels.data.set([tone, tone, tone, 255], offset)
     }
   }
-
-  cctx.putImageData(cImg, 0, 0)
-  bctx.putImageData(bImg, 0, 0)
-  rctx.putImageData(rImg, 0, 0)
-
+  ctx.putImageData(pixels, 0, 0)
   return {
-    map: finalizeTex(cCanvas, 2.2, 2.2, true),
-    bumpMap: finalizeTex(bCanvas, 2.2, 2.2, false),
-    roughnessMap: finalizeTex(rCanvas, 2.2, 2.2, false),
+    map: finalizeTex(canvas, 4, 4, true),
+    bumpMap: finalizeTex(canvas, 4, 4, false),
   }
 }
 
@@ -457,72 +403,5 @@ export function createBandageTextures(): PBRTextureSet {
   return {
     map: finalizeTex(cCanvas, 1, 1, true),
     bumpMap: finalizeTex(bCanvas, 1, 1, false),
-  }
-}
-
-/**
- * Diagonal denim/canvas twill weave + concentric stitched brim lines for Streetwear Bucket Hat!
- */
-export function createDenimTwillTextures(): PBRTextureSet {
-  const size = 512
-  const cCanvas = document.createElement('canvas')
-  cCanvas.width = size
-  cCanvas.height = size
-  const cctx = cCanvas.getContext('2d')!
-  const cImg = cctx.createImageData(size, size)
-
-  const bCanvas = document.createElement('canvas')
-  bCanvas.width = size
-  bCanvas.height = size
-  const bctx = bCanvas.getContext('2d')!
-  const bImg = bctx.createImageData(size, size)
-
-  const rand = makeSeededRand(7421)
-  for (let y = 0; y < size; y++) {
-    for (let x = 0; x < size; x++) {
-      // Classic 45-degree diagonal canvas twill weave
-      const diag = Math.sin(((x + y) / 4.5) * Math.PI * 2) * 0.5 + 0.5
-      const weft = Math.sin((y / 6.0) * Math.PI * 2) * 0.18
-      const grain = (rand() - 0.5) * 0.12
-      const val = THREE.MathUtils.clamp(0.76 + diag * 0.18 + weft * 0.08 + grain, 0.55, 1.0)
-      const idx = (y * size + x) * 4
-      const cv = Math.round(val * 255)
-      cImg.data[idx] = cv
-      cImg.data[idx + 1] = cv
-      cImg.data[idx + 2] = cv
-      cImg.data[idx + 3] = 255
-
-      const bv = Math.round(THREE.MathUtils.clamp((0.35 + diag * 0.55 + grain) * 255, 0, 255))
-      bImg.data[idx] = bv
-      bImg.data[idx + 1] = bv
-      bImg.data[idx + 2] = bv
-      bImg.data[idx + 3] = 255
-    }
-  }
-  cctx.putImageData(cImg, 0, 0)
-  bctx.putImageData(bImg, 0, 0)
-
-  // Add authentic concentric double streetwear topstitching seams along brim bands!
-  cctx.strokeStyle = 'rgba(255,255,255,0.42)'
-  cctx.setLineDash([8, 6])
-  cctx.lineWidth = 2.5
-  bctx.strokeStyle = '#ffffff'
-  bctx.setLineDash([8, 6])
-  bctx.lineWidth = 3
-  for (const sy of [55, 110, 165, 225, 420]) {
-    cctx.beginPath()
-    cctx.moveTo(0, sy)
-    cctx.lineTo(size, sy)
-    cctx.stroke()
-
-    bctx.beginPath()
-    bctx.moveTo(0, sy)
-    bctx.lineTo(size, sy)
-    bctx.stroke()
-  }
-
-  return {
-    map: finalizeTex(cCanvas, 1.5, 1.0, true),
-    bumpMap: finalizeTex(bCanvas, 1.5, 1.0, false),
   }
 }

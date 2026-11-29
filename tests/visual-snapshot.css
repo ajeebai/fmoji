@@ -1,0 +1,5 @@
+header,
+[aria-label='Expressions'],
+#root section {
+  visibility: hidden;
+}

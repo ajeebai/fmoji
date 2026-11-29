@@ -1,0 +1,39 @@
+{
+  "headwear": {
+    "feltBeret": {"label":"Felt Beret","icon":"🟣","group":"Acc_FeltBeret","color":"#4e344d","profile":"beret"},
+    "watchCap": {"label":"Watch Cap","icon":"🧶","group":"Acc_WatchCap","color":"#283e58","profile":"watch"},
+    "rallyCap": {"label":"Rally Cap","icon":"🧢","group":"Acc_RallyCap","color":"#9d3236","profile":"rally"},
+    "dockCap": {"label":"Dock Cap","icon":"⚓","group":"Acc_DockCap","color":"#405947","profile":"dock"},
+    "newsboy": {"label":"Newsboy","icon":"🟤","group":"Acc_Newsboy","color":"#735747","profile":"newsboy"},
+    "courtCap": {"label":"Court Cap","icon":"🎾","group":"Acc_CourtCap","color":"#a1c498","profile":"court"},
+    "alpineHat": {"label":"Alpine Hat","icon":"⛰","group":"Acc_AlpineHat","color":"#526051","profile":"alpine"},
+    "nightCap": {"label":"Night Cap","icon":"🌙","group":"Acc_NightCap","color":"#48477d","profile":"night"},
+    "petalCap": {"label":"Petal Cap","icon":"🌷","group":"Acc_PetalCap","color":"#b57993","profile":"petal"},
+    "atelierCap": {"label":"Atelier Cap","icon":"🟠","group":"Acc_AtelierCap","color":"#b26543","profile":"atelier"},
+    "paradeHat": {"label":"Parade Hat","icon":"🎩","group":"Acc_ParadeHat","color":"#242231","profile":"parade"}
+  },
+  "eyewear": {
+    "orbit": {"label":"Orbit","icon":"👓","group":"Acc_Orbit","color":"#5476a3","size":[0.205,0.205],"profile":[1,1,0,0],"rim":0.025},
+    "soho": {"label":"Soho Square","icon":"🕶️","group":"Acc_Soho","color":"#493d36","size":[0.247,0.174],"profile":[0.52,0.48,0,0],"rim":0.029},
+    "catline": {"label":"Catline","icon":"👓","group":"Acc_Catline","color":"#a14863","size":[0.258,0.16],"profile":[0.75,1.02,0.04,0.055],"rim":0.029},
+    "pilot": {"label":"Aviator","icon":"🕶️","group":"Acc_Pilot","color":"#a17c4f","size":[0.255,0.186],"profile":[0.84,0.84,0.028,-0.047],"rim":0.018,"lens":"tint"},
+    "hexWire": {"label":"Hex Wire","icon":"💠","group":"Acc_HexWire","color":"#82919b","size":[0.243,0.183],"profile":[1,1,0,0],"rim":0.016,"polygon":6},
+    "arcade": {"label":"Arcade Shield","icon":"🕹️","group":"Acc_Arcade","color":"#8b5697","size":[0.248,0.12],"profile":[0.38,0.38,0,-0.019],"rim":0.028,"lens":"tint"},
+    "panto": {"label":"Panto","icon":"👓","group":"Acc_Panto","color":"#2a7063","size":[0.227,0.192],"profile":[0.8,0.86,0.051,0.015],"rim":0.022},
+    "oval": {"label":"Oval Shift","icon":"🕶️","group":"Acc_Oval","color":"#605179","size":[0.262,0.105],"profile":[1,1,-0.016,0.026],"rim":0.027,"lens":"tint"},
+    "kite": {"label":"Kite","icon":"◇","group":"Acc_Kite","color":"#72959c","size":[0.235,0.20],"profile":[1,1,0,0],"rim":0.022,"polygon":4},
+    "twinRail": {"label":"Twin Rail","icon":"👓","group":"Acc_TwinRail","color":"#a67737","size":[0.235,0.155],"profile":[0.72,0.83,0,0],"rim":0.019,"double":true}
+  },
+  "jewelry": {
+    "pearlDrop": {"label":"Pearl Drops","icon":"◉","group":"Acc_PearlDrop","profile":"pearl","color":"#eee6db"},
+    "chainLink": {"label":"Chain Links","icon":"⛓","group":"Acc_ChainLink","profile":"chain","color":"#cba064"},
+    "moonDrop": {"label":"Crescent Drops","icon":"☾","group":"Acc_MoonDrop","profile":"moon","color":"#bc925a"},
+    "onyxStud": {"label":"Onyx Studs","icon":"◆","group":"Acc_OnyxStud","profile":"onyx","color":"#292538"},
+    "ribbonDrop": {"label":"Ribbon Drops","icon":"🎀","group":"Acc_RibbonDrop","profile":"ribbon","color":"#ae4763"},
+    "decoFan": {"label":"Deco Fans","icon":"✸","group":"Acc_DecoFan","profile":"fan","color":"#527b86"},
+    "prismDrop": {"label":"Prism Drops","icon":"◇","group":"Acc_PrismDrop","profile":"prism","color":"#8daac2"},
+    "orbitStud": {"label":"Saturn Studs","icon":"🪐","group":"Acc_OrbitStud","profile":"saturn","color":"#a279aa"},
+    "safetyPin": {"label":"Safety Pins","icon":"🧷","group":"Acc_SafetyPin","profile":"pin","color":"#aebdcd"},
+    "chimeDrop": {"label":"Chimes","icon":"⋮","group":"Acc_ChimeDrop","profile":"chime","color":"#a17955"}
+  }
+}

@@ -1,13 +1,16 @@
+import { MAKEUP } from '../styleCatalog'
 import { RefObject, useState } from 'react'
 import {
+  Ban,
+  Check,
   ChevronDown,
   ChevronUp,
-  Dices,
   FlipHorizontal2,
   Hand,
   Pipette,
-  Sparkles,
+  RotateCcw,
   Trash2,
+  Undo2,
   X,
 } from 'lucide-react'
 import {
@@ -20,16 +23,16 @@ import {
 } from '../presets'
 import {
   BlendshapeMap,
-  EarringType,
-  EyewearType,
-  HeadwearType,
-  LightingPreset,
-  MakeupStyle,
+  HardwareFinish,
   MemojiConfig,
   StyleVibe,
   TattooStamp,
   UniversalTattooKind,
 } from '../types'
+import { EDITION_JEWELRY, EYEWEAR, FACE_DETAILS, HEADWEAR, JEWELRY } from '../wardrobeCatalog'
+import { SavedLooks } from './SavedLooks'
+import { SpeechPanel } from './SpeechPanel'
+import type { SpeechDrive } from '../speech/visemes'
 
 export type CategoryId =
   | 'vibes'
@@ -39,16 +42,21 @@ export type CategoryId =
   | 'headwear'
   | 'jewelry'
   | 'face'
-  | 'studio'
+  | 'speech'
 
 interface CustomizerPanelProps {
   config: MemojiConfig
+  activeVibeId: string | null
+  thumbnails: Record<string, string>
   onChangeConfig: (patch: Partial<MemojiConfig>) => void
   manualShapes: BlendshapeMap
   onChangeManualShape: (key: string, value: number) => void
   isLive: boolean
   onApplyVibe: (vibe: StyleVibe) => void
-  onRandomize: () => void
+  onReset: () => void
+  savedLookNames: string[]
+  onSaveLook: (name: string) => string | null
+  onLoadLook: (name: string) => void
   activeCategory: CategoryId
   onChangeCategory: (cat: CategoryId) => void
   selectedTattooId: string | null
@@ -57,20 +65,22 @@ interface CustomizerPanelProps {
   onUpdateTattoo: (id: string, patch: Partial<TattooStamp>) => void
   onRemoveTattoo: (id: string) => void
   onClearTattoos: () => void
-  igPreview: boolean
-  onToggleIgPreview: () => void
+  onUndoTattoo: () => void
+  canUndoTattoo: boolean
+  speechRef: React.MutableRefObject<SpeechDrive | null>
+  onSpeechAudition: () => void
   drawerRef?: RefObject<HTMLElement>
 }
 
 const CATEGORIES: { id: CategoryId; label: string }[] = [
-  { id: 'vibes', label: 'Vibes' },
+  { id: 'vibes', label: 'Outfits' },
+  { id: 'headwear', label: 'Headwear' },
+  { id: 'eyewear', label: 'Eyewear' },
+  { id: 'jewelry', label: 'Jewelry' },
   { id: 'makeup', label: 'Makeup' },
   { id: 'tattoos', label: 'Tattoos' },
-  { id: 'eyewear', label: 'Eyewear' },
-  { id: 'headwear', label: 'Headwear' },
-  { id: 'jewelry', label: 'Jewelry' },
   { id: 'face', label: 'Face' },
-  { id: 'studio', label: 'Studio' },
+  { id: 'speech', label: 'Speech' },
 ]
 
 function SwatchRow({
@@ -78,18 +88,21 @@ function SwatchRow({
   selected,
   onSelect,
   allowCustom = false,
+  compact = false,
 }: {
   swatches: { name: string; color: string }[]
   selected: string
   onSelect: (color: string) => void
   allowCustom?: boolean
+  compact?: boolean
 }) {
   return (
-    <div className="no-scrollbar flex items-center gap-2 overflow-x-auto px-0.5 py-1">
+    <div role={compact ? 'group' : undefined} aria-label={compact ? 'Background colors' : undefined}
+      className={`studio-swatches flex items-center px-0.5 py-1 ${compact ? 'flex-wrap gap-1' : 'no-scrollbar gap-2 overflow-x-auto'}`}>
       {allowCustom && (
         <label
           title="Pick any color"
-          className="relative flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-full shadow-sm ring-1 ring-black/15 transition-transform hover:scale-105"
+          className={`relative flex shrink-0 cursor-pointer items-center justify-center rounded-full shadow-sm ring-1 ring-black/15 transition-transform hover:scale-105 ${compact ? 'h-4 w-4' : 'h-7 w-7'}`}
           style={{
             background:
               'conic-gradient(#ff3b30, #ff9500, #ffcc00, #34c759, #00c7be, #007aff, #af52de, #ff2d55, #ff3b30)',
@@ -112,8 +125,9 @@ function SwatchRow({
           <button
             key={s.name}
             title={s.name}
+            aria-pressed={isSelected}
             onClick={() => onSelect(s.color)}
-            className={`relative h-7 w-7 shrink-0 rounded-full transition-transform ${
+            className={`relative ${compact ? 'h-4 w-4' : 'h-7 w-7'} shrink-0 rounded-full transition-transform ${
               isSelected
                 ? 'scale-105 ring-2 ring-[#007AFF] ring-offset-2 ring-offset-white'
                 : 'ring-1 ring-black/10 hover:scale-105'
@@ -125,6 +139,31 @@ function SwatchRow({
     </div>
   )
 }
+
+function WardrobeTile({ label, icon, active, thumbnail, onClick }: {
+  label: string
+  icon?: string
+  active?: boolean
+  thumbnail?: string
+  onClick: () => void
+}) {
+  return (
+    <button
+      type="button"
+      aria-pressed={active}
+      onClick={onClick}
+      className="studio-tile relative flex min-w-0 flex-col items-center justify-center gap-1.5 rounded-2xl px-2 py-2.5 text-center text-[11px] font-semibold leading-tight outline-offset-2 focus-visible:outline-[#007AFF]"
+    >
+      <span aria-hidden="true" className="flex h-14 w-full items-center justify-center text-[29px]">
+        {thumbnail ? <img className="h-full w-full object-contain" src={thumbnail} alt="" draggable={false} /> : icon || <Ban className="h-5 w-5 text-[#86868B]" />}
+      </span>
+      <span>{label}</span>
+      {active && <Check aria-hidden="true" className="absolute right-1.5 top-1.5 h-3.5 w-3.5 text-[#007AFF]" />}
+    </button>
+  )
+}
+
+const catalogGrid = 'grid grid-cols-3 gap-2 min-[520px]:grid-cols-4 min-[900px]:grid-cols-3 min-[1450px]:grid-cols-4'
 
 function PillOption({
   label,
@@ -140,26 +179,52 @@ function PillOption({
   return (
     <button
       onClick={onClick}
+      aria-pressed={active}
       className={`flex shrink-0 items-center gap-1.5 rounded-full px-3 py-1.5 text-[12px] font-medium transition ${
         active
           ? 'bg-[#007AFF]/12 text-[#007AFF] ring-1.5 ring-[#007AFF]'
           : 'bg-[#F2F2F7] text-[#3A3A3C] hover:bg-[#E5E5EA]'
       }`}
     >
-      {icon && <span className="text-[13px] leading-none">{icon}</span>}
+      {icon && <span aria-hidden="true" className="text-[13px] leading-none">{icon}</span>}
       <span>{label}</span>
     </button>
   )
 }
 
+const HARDWARE_FINISHES: { id: HardwareFinish; label: string }[] = [
+  { id: 'gold', label: 'Gold' },
+  { id: 'silver', label: 'Silver' },
+  { id: 'gunmetal', label: 'Gunmetal' },
+]
+
+function HardwareOptions({ finish, onSelect }: {
+  finish: HardwareFinish
+  onSelect: (finish: HardwareFinish) => void
+}) {
+  return (
+    <div className="flex items-center gap-1.5">
+      <span className="mr-1 text-[11px] font-semibold text-[#52525B]">Metal finish</span>
+      {HARDWARE_FINISHES.map(({ id, label }) => (
+        <PillOption key={id} label={label} active={finish === id} onClick={() => onSelect(id)} />
+      ))}
+    </div>
+  )
+}
+
 export function CustomizerPanel({
   config,
+  activeVibeId,
+  thumbnails,
   onChangeConfig,
   manualShapes,
   onChangeManualShape,
   isLive,
   onApplyVibe,
-  onRandomize,
+  onReset,
+  savedLookNames,
+  onSaveLook,
+  onLoadLook,
   activeCategory,
   onChangeCategory,
   selectedTattooId,
@@ -168,11 +233,14 @@ export function CustomizerPanel({
   onUpdateTattoo,
   onRemoveTattoo,
   onClearTattoos,
-  igPreview,
-  onToggleIgPreview,
+  onUndoTattoo,
+  canUndoTattoo,
+  speechRef,
+  onSpeechAudition,
   drawerRef,
 }: CustomizerPanelProps) {
   const [collapsed, setCollapsed] = useState(false)
+  const hasEarringFinish = config.earrings === 'earCuffs' || EDITION_JEWELRY.some(({ id }) => config.earrings === id)
 
   const selectedStamp =
     config.tattoos.find((t) => t.id === selectedTattooId) ??
@@ -182,44 +250,37 @@ export function CustomizerPanel({
   return (
     <section
       ref={drawerRef}
-      className="pointer-events-auto absolute inset-x-0 bottom-0 z-20 rounded-t-[24px] border-t border-black/[0.06] bg-white/92 shadow-[0_-6px_28px_rgba(0,0,0,0.06)] backdrop-blur-2xl"
+      aria-label="Wardrobe"
+      data-collapsed={collapsed ? '' : undefined}
+      data-tattoo-tool={activeCategory === 'tattoos' ? '' : undefined}
+      className="studio-wardrobe pointer-events-auto absolute inset-x-0 bottom-0 z-20 flex min-h-0 flex-col rounded-t-[24px] border border-black/[0.06] bg-white/95 shadow-[0_-6px_28px_rgba(0,0,0,0.06)] backdrop-blur-2xl"
     >
-      {/* Slim Apple Category Tab Bar + IG Story Circle Preview Button + Collapse Toggle */}
-      <div className="relative flex items-center justify-center border-b border-black/[0.05] px-24 py-2">
-        {/* Left: 1-Click Instagram Circle Profile Picture Preview Toggle */}
-        <button
-          onClick={onToggleIgPreview}
-          title="Preview circular Instagram profile picture crop with animated Story ring"
-          className={`absolute left-3 flex items-center gap-1.5 rounded-full py-1 pl-1.5 pr-2.5 text-[11px] font-semibold transition active:scale-95 ${
-            igPreview
-              ? 'bg-[#1D1D1F] text-white shadow-sm'
-              : 'bg-[#F2F2F7] text-[#1D1D1F] hover:bg-[#E5E5EA]'
-          }`}
-        >
-          <span className="relative flex h-4 w-4 items-center justify-center rounded-full p-[1.5px]">
-            <span className="ig-story-gradient-spin absolute inset-0 rounded-full" />
-            <span
-              className={`relative h-full w-full rounded-full ${
-                igPreview ? 'bg-[#1D1D1F]' : 'bg-white'
-              }`}
-            />
-          </span>
-          <span className="hidden sm:inline">IG PFP</span>
+      <div className="studio-wardrobe-header grid shrink-0 grid-cols-[1fr_auto_auto] items-center gap-1 border-b border-black/[0.06] px-3 py-2">
+        <h1 className="text-base font-semibold tracking-tight text-[#1D1D1F]">Wardrobe</h1>
+        <button type="button" aria-label="Reset" title="Reset look" onClick={onReset}
+          className="col-start-2 row-start-1 flex h-8 w-8 items-center justify-center justify-self-end rounded-full bg-[#F2F2F7] text-[#52525B] hover:bg-[#E5E5EA]">
+          <RotateCcw aria-hidden="true" className="h-4 w-4" />
         </button>
 
-        <div className="no-scrollbar flex items-center gap-1 overflow-x-auto">
-          {CATEGORIES.map((cat) => {
+        <nav aria-label="Wardrobe categories" className="studio-categories no-scrollbar flex min-w-0 items-center gap-1 overflow-x-auto sm:max-w-full">
+          {CATEGORIES.map((cat, index) => {
             const active = activeCategory === cat.id && !collapsed
             return (
               <button
                 key={cat.id}
+                aria-pressed={active}
                 onClick={() => {
-                  if (activeCategory === cat.id && collapsed) {
-                    setCollapsed(false)
-                  } else {
-                    onChangeCategory(cat.id)
-                    setCollapsed(false)
-                  }
+                  onChangeCategory(cat.id)
+                  setCollapsed(false)
+                }}
+                onKeyDown={(event) => {
+                  if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
+                  event.preventDefault()
+                  const direction = event.key === 'ArrowRight' ? 1 : -1
+                  const next = (index + direction + CATEGORIES.length) % CATEGORIES.length
+                  event.currentTarget.parentElement?.querySelectorAll('button')[next]?.focus()
+                  onChangeCategory(CATEGORIES[next].id)
+                  setCollapsed(false)
                 }}
                 className={`shrink-0 rounded-full px-3 py-1 text-[12px] font-semibold transition-all ${
                   active
@@ -231,70 +292,36 @@ export function CustomizerPanel({
               </button>
             )
           })}
-        </div>
+        </nav>
 
         <button
           onClick={() => setCollapsed((c) => !c)}
-          title={collapsed ? 'Expand studio tray' : 'Hide tray for full view'}
-          className="absolute right-3 flex h-7 w-7 items-center justify-center rounded-full text-[#86868B] transition hover:bg-black/[0.06] hover:text-[#1D1D1F]"
+          title={collapsed ? 'Show wardrobe' : 'Hide wardrobe'}
+          aria-label={collapsed ? 'Show wardrobe' : 'Hide wardrobe'}
+          aria-expanded={!collapsed}
+          className="col-start-3 row-start-1 flex h-8 w-8 items-center justify-center justify-self-end rounded-full text-[#86868B] transition hover:bg-black/[0.06] hover:text-[#1D1D1F]"
         >
           {collapsed ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
         </button>
       </div>
 
-      {/* Compact Content-Hugging Controls (overlay drawer: zero canvas resize or jump!) */}
-      {!collapsed && (
-        <div className="max-h-[168px] overflow-y-auto px-5 py-2.5">
-          <div className="mx-auto max-w-4xl">
+      <div key={activeCategory} className="studio-wardrobe-body min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 py-3 sm:px-5" data-collapsed={collapsed ? '' : undefined}>
+        <div className="mx-auto max-w-4xl">
             {activeCategory === 'vibes' && (
-              <div className="space-y-2">
-                <div className="no-scrollbar flex items-center gap-2 overflow-x-auto px-0.5 py-1">
-                  {STYLE_VIBES.map((vibe) => (
-                    <button
-                      key={vibe.id}
-                      onClick={() => onApplyVibe(vibe)}
-                      className="flex shrink-0 items-center gap-1.5 rounded-2xl bg-[#F2F2F7] px-3.5 py-2 text-[12px] font-semibold text-[#1D1D1F] transition hover:bg-[#E5E5EA] active:scale-95"
-                    >
-                      <span className="text-base leading-none">{vibe.emoji}</span>
-                      <span>{vibe.label}</span>
-                    </button>
-                  ))}
-
-                  <button
-                    onClick={onRandomize}
-                    className="flex shrink-0 items-center gap-1.5 rounded-2xl bg-gradient-to-r from-[#007AFF] to-[#AF52DE] px-3.5 py-2 text-[12px] font-semibold text-white shadow-sm transition hover:opacity-95 active:scale-95"
-                  >
-                    <Dices className="h-3.5 w-3.5" />
-                    <span>Surprise Me</span>
-                  </button>
-                </div>
-
-                <p className="text-center text-[11px] text-[#86868B]">
-                  Tap a curated vibe to jump right in, or mix Makeup, draggable Tattoos, Eyewear, Headwear & Jewelry.
-                </p>
+              <div className={catalogGrid}>
+                {STYLE_VIBES.map((vibe) => (
+                  <WardrobeTile key={vibe.id} label={vibe.label} icon={vibe.emoji} active={activeVibeId === vibe.id}
+                    onClick={() => onApplyVibe(vibe)} />
+                ))}
               </div>
             )}
 
             {activeCategory === 'makeup' && (
-              <div className="space-y-2">
-                <div className="no-scrollbar flex items-center gap-2 overflow-x-auto px-0.5 py-1">
-                  {(
-                    [
-                      { id: 'none', label: 'Natural', icon: '✨' },
-                      { id: 'editorialWing', label: 'Editorial Wing', icon: '🪽' },
-                      { id: 'softGlam', label: 'Soft Glam', icon: '🌸' },
-                      { id: 'dollBlush', label: 'Doll Blush', icon: '🎀' },
-                      { id: 'glossyGoth', label: 'Glossy Goth', icon: '🖤' },
-                      { id: 'cyberChrome', label: 'Cyber Chrome', icon: '💿' },
-                    ] as { id: MakeupStyle; label: string; icon: string }[]
-                  ).map((item) => (
-                    <PillOption
-                      key={item.id}
-                      label={item.label}
-                      icon={item.icon}
-                      active={config.makeup === item.id}
-                      onClick={() => onChangeConfig({ makeup: item.id })}
-                    />
+              <div className="space-y-3">
+                <div className={catalogGrid}>
+                  {MAKEUP.map((item) => (
+                    <WardrobeTile key={item.id} label={item.label} icon={item.icon}
+                      active={config.makeup === item.id} onClick={() => onChangeConfig({ makeup: item.id })} />
                   ))}
                 </div>
 
@@ -331,14 +358,14 @@ export function CustomizerPanel({
             {activeCategory === 'tattoos' && (
               <div className="space-y-2">
                 {/* Row 1: Universal Draggable Tattoo Stamps */}
-                <div className="no-scrollbar flex items-center gap-1.5 overflow-x-auto px-0.5 py-0.5">
+                <div className="grid grid-cols-3 gap-1.5 min-[1200px]:grid-cols-4">
                   {UNIVERSAL_TATTOO_META.map((item) => {
                     const isSelectedKind = selectedStamp?.kind === item.kind
                     return (
                       <button
                         key={item.kind}
                         onClick={() => onAddTattoo(item.kind)}
-                        title={`Add ${item.label} tattoo — then drag on the 3D face to place!`}
+                        title={`Add ${item.label} tattoo`}
                         className={`flex shrink-0 items-center gap-1.5 rounded-full px-2.5 py-1 text-[12px] font-medium transition active:scale-95 ${
                           isSelectedKind
                             ? 'bg-[#007AFF]/12 text-[#007AFF] ring-1.5 ring-[#007AFF]'
@@ -351,11 +378,23 @@ export function CustomizerPanel({
                     )
                   })}
 
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <button
+                    onClick={onUndoTattoo}
+                    disabled={!canUndoTattoo}
+                    title="Undo tattoo edit"
+                    className="flex min-h-7 shrink-0 items-center gap-1 rounded-full bg-[#F2F2F7] px-2.5 text-[11px] font-semibold text-[#1D1D1F] disabled:opacity-40"
+                  >
+                    <Undo2 className="h-3.5 w-3.5" />
+                    <span>Undo</span>
+                  </button>
                   {config.tattoos.length > 0 && (
                     <button
                       onClick={onClearTattoos}
                       title="Remove all tattoos"
-                      className="ml-auto flex shrink-0 items-center gap-1 rounded-full bg-[#FF3B30]/10 px-2.5 py-1 text-[11px] font-semibold text-[#FF3B30] transition hover:bg-[#FF3B30]/18"
+                      className="flex min-h-7 shrink-0 items-center gap-1 rounded-full bg-[#FF3B30]/10 px-2.5 text-[11px] font-semibold text-[#FF3B30] transition hover:bg-[#FF3B30]/18"
                     >
                       <Trash2 className="h-3 w-3" />
                       <span>Clear</span>
@@ -390,6 +429,7 @@ export function CustomizerPanel({
                         </span>
                         <input
                           type="range"
+                          aria-label="Tattoo size"
                           min={0.4}
                           max={1.8}
                           step={0.05}
@@ -408,6 +448,7 @@ export function CustomizerPanel({
                         </span>
                         <input
                           type="range"
+                          aria-label="Tattoo tilt"
                           min={-180}
                           max={180}
                           step={5}
@@ -469,7 +510,7 @@ export function CustomizerPanel({
 
                     <div className="flex items-center justify-center gap-1.5 text-[11px] text-[#007AFF]">
                       <Hand className="h-3 w-3" />
-                      <span>Drag directly on the 3D face to glide & place anywhere on the skin</span>
+                      <span>Drag on the skin to place. Drag the background to rotate.</span>
                     </div>
                   </div>
                 ) : (
@@ -482,28 +523,43 @@ export function CustomizerPanel({
 
             {activeCategory === 'eyewear' && (
               <div className="space-y-2">
-                <div className="no-scrollbar flex items-center gap-2 overflow-x-auto px-0.5 py-1">
-                  {(
-                    [
-                      { id: 'none', label: 'None' },
-                      { id: 'round', label: 'Apple Round', icon: '👓' },
-                      { id: 'shades', label: 'Tortoise Shades', icon: '🕶️' },
-                      { id: 'starShades', label: 'Star Shades', icon: '🌟' },
-                      { id: 'visor', label: 'Cyber Visor', icon: '🥽' },
-                      { id: 'nosePatch', label: 'Band-Aid', icon: '🩹' },
-                      { id: 'faceGems', label: 'Face Gems', icon: '💎' },
-                    ] as { id: EyewearType; label: string; icon?: string }[]
-                  ).map((item) => (
-                    <PillOption
+                <div className={catalogGrid}>
+                  {EYEWEAR.map((item) => (
+                    <WardrobeTile
                       key={item.id}
                       label={item.label}
-                      icon={item.icon}
+                      icon={'icon' in item ? item.icon : undefined}
+                      thumbnail={thumbnails[`eyewear-${item.id}`]}
                       active={config.eyewear === item.id}
-                      onClick={() => onChangeConfig({ eyewear: item.id })}
+                      onClick={() => {
+                        if (config.eyewear !== item.id) onChangeConfig({ eyewear: item.id, ...('color' in item ? { eyewearColor: item.color } : {}) })
+                      }}
                     />
                   ))}
                 </div>
-                {config.eyewear !== 'none' && config.eyewear !== 'faceGems' && (
+                <fieldset className="space-y-2 border-t border-black/[0.06] pt-3">
+                  <legend className="px-1 text-[11px] font-semibold text-[#52525B]">Face details</legend>
+                  <div className={catalogGrid}>
+                    {FACE_DETAILS.map((item) => (
+                      <WardrobeTile key={item.id} label={item.label} icon={item.icon}
+                        thumbnail={thumbnails[`detail-${item.id}`]} active={config[item.id]}
+                        onClick={() => onChangeConfig({ [item.id]: !config[item.id] })} />
+                    ))}
+                  </div>
+                  {config.nosePatch && (
+                    <input
+                      type="color"
+                      aria-label="Band-Aid color"
+                      value={config.nosePatchColor}
+                      onChange={(event) => onChangeConfig({ nosePatchColor: event.target.value })}
+                      className="h-7 w-7 shrink-0 cursor-pointer rounded-full"
+                    />
+                  )}
+                </fieldset>
+                {config.browBar && (
+                  <HardwareOptions finish={config.hardwareFinish} onSelect={(hardwareFinish) => onChangeConfig({ hardwareFinish })} />
+                )}
+                {config.eyewear !== 'none' && (
                   <div className="flex items-center gap-3">
                     <span className="text-[11px] font-semibold uppercase tracking-wider text-[#86868B]">
                       Color
@@ -521,23 +577,17 @@ export function CustomizerPanel({
 
             {activeCategory === 'headwear' && (
               <div className="space-y-2">
-                <div className="no-scrollbar flex items-center gap-2 overflow-x-auto px-0.5 py-1">
-                  {(
-                    [
-                      { id: 'none', label: 'None' },
-                      { id: 'crown', label: 'Royal Crown', icon: '👑' },
-                      { id: 'headphones', label: 'Studio Cans', icon: '🎧' },
-                      { id: 'beanie', label: 'Knit Beanie', icon: '🧶' },
-                      { id: 'bucketHat', label: 'Bucket Hat', icon: '🧢' },
-                      { id: 'halo', label: 'Halo', icon: '😇' },
-                    ] as { id: HeadwearType; label: string; icon?: string }[]
-                  ).map((item) => (
-                    <PillOption
+                <div className={catalogGrid}>
+                  {HEADWEAR.map((item) => (
+                    <WardrobeTile
                       key={item.id}
                       label={item.label}
-                      icon={item.icon}
+                      icon={'icon' in item ? item.icon : undefined}
+                      thumbnail={thumbnails[`headwear-${item.id}`]}
                       active={config.headwear === item.id}
-                      onClick={() => onChangeConfig({ headwear: item.id })}
+                      onClick={() => {
+                        if (config.headwear !== item.id) onChangeConfig({ headwear: item.id, ...('color' in item ? { headwearColor: item.color } : {}) })
+                      }}
                     />
                   ))}
                 </div>
@@ -554,36 +604,47 @@ export function CustomizerPanel({
                     />
                   </div>
                 )}
+                {config.headwear === 'beanie' && (
+                  <div className="flex items-center gap-2 text-[11px] font-semibold text-[#52525B]">
+                    <label htmlFor="knit-binding-color">Knit binding</label>
+                    <input id="knit-binding-color" type="color" value={config.beanieTrimColor ?? config.headwearColor}
+                      className="h-7 w-7 cursor-pointer rounded-full"
+                      onChange={(event) => onChangeConfig({ beanieTrimColor: event.target.value })} />
+                    {config.beanieTrimColor && (
+                      <button onClick={() => onChangeConfig({ beanieTrimColor: null })}
+                        className="rounded-full bg-[#F2F2F7] px-2 py-1">Match knit</button>
+                    )}
+                  </div>
+                )}
               </div>
             )}
 
             {activeCategory === 'jewelry' && (
-              <div className="no-scrollbar flex items-center gap-2 overflow-x-auto px-0.5 py-1.5">
-                {(
-                  [
-                    { id: 'none', label: 'None' },
-                    { id: 'discs', label: 'Marble Discs', icon: '🪩' },
-                    { id: 'hoops', label: 'Gold Hoops', icon: '⭕' },
-                    { id: 'studs', label: 'Gold Studs', icon: '✨' },
-                    { id: 'crestRings', label: 'Crest Rings', icon: '💍' },
-                    { id: 'discsRings', label: 'Discs + Rings', icon: '👑' },
-                    { id: 'hoopsRings', label: 'Hoops + Rings', icon: '🔥' },
-                  ] as { id: EarringType; label: string; icon?: string }[]
-                ).map((item) => (
-                  <PillOption
-                    key={item.id}
-                    label={item.label}
-                    icon={item.icon}
-                    active={config.earrings === item.id}
-                    onClick={() => onChangeConfig({ earrings: item.id })}
-                  />
-                ))}
+              <div className="space-y-1.5">
+                <div className={catalogGrid}>
+                  {JEWELRY.map((item) => (
+                    <WardrobeTile
+                      key={item.id}
+                      label={item.label}
+                      icon={'icon' in item ? item.icon : undefined}
+                      thumbnail={thumbnails[`jewelry-${item.id}`]}
+                      active={config.earrings === item.id}
+                      onClick={() => onChangeConfig({ earrings: item.id })}
+                    />
+                  ))}
+                </div>
+                {hasEarringFinish && (
+                  <HardwareOptions finish={config.hardwareFinish} onSelect={(hardwareFinish) => onChangeConfig({ hardwareFinish })} />
+                )}
+                {config.headwear === 'headphones' && config.earrings !== 'none' && config.earrings !== 'crestRings' && (
+                  <p className="text-[11px] text-[#52525B]">This jewelry sits under Studio Cans.</p>
+                )}
               </div>
             )}
 
             {activeCategory === 'face' && (
               <div
-                className={`grid grid-cols-2 gap-x-5 gap-y-1.5 sm:grid-cols-4 ${
+                className={`grid grid-cols-2 gap-x-5 gap-y-1.5 sm:grid-cols-4 min-[900px]:grid-cols-2 ${
                   isLive ? 'pointer-events-none opacity-45' : ''
                 }`}
               >
@@ -596,6 +657,16 @@ export function CustomizerPanel({
                   { label: 'Pucker', keys: ['mouthPucker'] },
                   { label: 'Puff', keys: ['cheekPuff'] },
                   { label: 'Fierce', keys: ['browDownLeft', 'browDownRight'] },
+                  { label: 'Brow Lift', keys: ['browInnerUp'] },
+                  { label: 'Left Brow', keys: ['browOuterUpLeft'] },
+                  { label: 'Right Brow', keys: ['browOuterUpRight'] },
+                  { label: 'Left Wink', keys: ['eyeBlinkLeft'] },
+                  { label: 'Right Wink', keys: ['eyeBlinkRight'] },
+                  { label: 'Wide Eyes', keys: ['eyeWideLeft', 'eyeWideRight'] },
+                  { label: 'Squint', keys: ['eyeSquintLeft', 'eyeSquintRight'] },
+                  { label: 'Nose Sneer', keys: ['noseSneerLeft', 'noseSneerRight'] },
+                  { label: 'Lip Round', keys: ['mouthFunnel'] },
+                  { label: 'Frown', keys: ['mouthFrownLeft', 'mouthFrownRight'] },
                 ].map((ctrl) => {
                   const val = manualShapes[ctrl.keys[0]] ?? 0
                   return (
@@ -608,6 +679,8 @@ export function CustomizerPanel({
                       </div>
                       <input
                         type="range"
+                        aria-label={ctrl.label}
+                        disabled={isLive}
                         min={0}
                         max={1}
                         step={0.01}
@@ -624,62 +697,18 @@ export function CustomizerPanel({
               </div>
             )}
 
-            {activeCategory === 'studio' && (
-              <div className="space-y-1.5">
-                <div className="flex items-center gap-3">
-                  <span className="w-11 shrink-0 text-[11px] font-semibold uppercase tracking-wider text-[#86868B]">
-                    BG
-                  </span>
-                  <SwatchRow
-                    swatches={BG_SWATCHES}
-                    selected={config.bgColor}
-                    onSelect={(bgColor) => onChangeConfig({ bgColor, bgMode: 'studio' })}
-                    allowCustom
-                  />
-                </div>
+            {activeCategory === 'speech' && <SpeechPanel driveRef={speechRef} onAudition={onSpeechAudition} />}
 
-                <div className="no-scrollbar flex items-center gap-1.5 overflow-x-auto px-0.5 py-1">
-                  <span className="mr-1 shrink-0 text-[11px] font-semibold uppercase tracking-wider text-[#86868B]">
-                    Light
-                  </span>
-                  {(
-                    [
-                      { id: 'apple', label: 'Apple', icon: '☀️' },
-                      { id: 'warm', label: 'Golden', icon: '🌅' },
-                      { id: 'neon', label: 'Neon', icon: '⚡' },
-                      { id: 'rim', label: 'Rim', icon: '🌈' },
-                      { id: 'noir', label: 'Noir', icon: '🎬' },
-                    ] as { id: LightingPreset; label: string; icon: string }[]
-                  ).map((l) => (
-                    <PillOption
-                      key={l.id}
-                      label={l.label}
-                      icon={l.icon}
-                      active={config.lighting === l.id}
-                      onClick={() => onChangeConfig({ lighting: l.id })}
-                    />
-                  ))}
-
-                  <span className="mx-1 h-4 w-px shrink-0 bg-black/10" />
-
-                  <button
-                    onClick={() => onChangeConfig({ showAnimeFx: !config.showAnimeFx })}
-                    title="Toggle 3D Anime Expression FX props"
-                    className={`flex shrink-0 items-center gap-1 rounded-full px-2.5 py-1.5 text-[12px] font-medium transition ${
-                      config.showAnimeFx
-                        ? 'bg-[#AF52DE]/12 text-[#AF52DE] ring-1.5 ring-[#AF52DE]'
-                        : 'bg-[#F2F2F7] text-[#6E6E73] hover:bg-[#E5E5EA]'
-                    }`}
-                  >
-                    <Sparkles className="h-3 w-3" />
-                    <span>FX</span>
-                  </button>
-                </div>
-              </div>
-            )}
           </div>
         </div>
-      )}
+      <footer className="studio-wardrobe-footer shrink-0 border-t border-black/[0.06] px-3 py-2.5 sm:px-5" data-collapsed={collapsed ? '' : undefined}>
+        <div className="flex items-center gap-2 pb-2">
+          <span className="shrink-0 text-[11px] font-semibold text-[#52525B]">Background</span>
+          <SwatchRow swatches={BG_SWATCHES} selected={config.bgColor}
+            onSelect={(bgColor) => onChangeConfig({ bgColor })} allowCustom compact />
+        </div>
+        <SavedLooks names={savedLookNames} onSave={onSaveLook} onLoad={onLoadLook} />
+      </footer>
     </section>
   )
 }

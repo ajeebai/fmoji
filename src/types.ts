@@ -1,28 +1,12 @@
+import type { HEADWEAR, EYEWEAR, JEWELRY } from './wardrobeCatalog'
+import type { LIGHT_OPTIONS, MAKEUP } from './styleCatalog'
+
 export type SkinFinish = 'porcelain' | 'clay' | 'glossy' | 'chrome'
-export type EyewearType =
-  | 'none'
-  | 'round'
-  | 'shades'
-  | 'starShades'
-  | 'visor'
-  | 'nosePatch'
-  | 'faceGems'
-export type HeadwearType = 'none' | 'crown' | 'headphones' | 'beanie' | 'bucketHat' | 'halo'
-export type EarringType =
-  | 'none'
-  | 'studs'
-  | 'hoops'
-  | 'discs'
-  | 'crestRings'
-  | 'hoopsRings'
-  | 'discsRings'
-export type MakeupStyle =
-  | 'none'
-  | 'editorialWing'
-  | 'softGlam'
-  | 'dollBlush'
-  | 'glossyGoth'
-  | 'cyberChrome'
+export type EyewearType = typeof EYEWEAR[number]['id']
+export type HeadwearType = typeof HEADWEAR[number]['id']
+export type EarringType = typeof JEWELRY[number]['id']
+export type HardwareFinish = 'gold' | 'silver' | 'gunmetal'
+export type MakeupStyle = typeof MAKEUP[number]['id']
 
 export type UniversalTattooKind =
   | 'star'
@@ -34,14 +18,21 @@ export type UniversalTattooKind =
   | 'tear'
   | 'runes'
   | 'freckles'
+  | 'daisy' | 'diamond' | 'wave' | 'comet' | 'ivy'
+  | 'sunburst' | 'bow' | 'wing' | 'cherry' | 'orbitInk'
+
+export interface TattooAnchor {
+  position: [number, number, number]
+  normal: [number, number, number]
+}
 
 export interface TattooStamp {
   id: string
   kind: UniversalTattooKind
-  /** Cylindrical horizontal face surface coordinate (0.08..0.92, 0.5 = center nose) */
+  /** Starting coordinates for existing presets. Placed stamps use the surface anchor. */
   u: number
-  /** Vertical face surface coordinate (0.08..0.91, 0 = chin, 1 = forehead) */
   v: number
+  anchor?: TattooAnchor
   /** Uniform stamp scale (0.4..2.0) */
   size: number
   /** Rotation in degrees (-180..180) */
@@ -53,7 +44,7 @@ export interface TattooStamp {
 }
 
 export type BackdropMode = 'studio'
-export type LightingPreset = 'apple' | 'warm' | 'neon' | 'rim' | 'noir'
+export type LightingPreset = typeof LIGHT_OPTIONS[number]['id']
 export type CameraAnglePreset = 'threeQuarter' | 'front' | 'back'
 
 export type AnimeFxType = 'none' | 'sparkles' | 'heart' | 'sweat' | 'anger' | 'shock' | 'zzz'
@@ -88,13 +79,18 @@ export interface MemojiConfig {
   tattooColor: string
   eyewear: EyewearType
   eyewearColor: string
+  nosePatch: boolean
+  nosePatchColor: string
+  faceGems: boolean
+  browBar: boolean
+  hardwareFinish: HardwareFinish
   headwear: HeadwearType
   headwearColor: string
+  beanieTrimColor: string | null
   earrings: EarringType
   bgMode: BackdropMode
   bgColor: string
   lighting: LightingPreset
-  showAnimeFx: boolean
 }
 
 export interface StyleVibe {
@@ -125,11 +121,17 @@ export interface ExpressionPreset {
   head?: Partial<HeadTransform>
 }
 
+export interface SceneCaptureState {
+  freezePose: boolean
+  hideTattooGizmo: boolean
+  refreshTattooGizmo?: () => void
+}
+
 export interface SceneExporter {
   exportPng: (opts?: {
     scale?: number
     dieCutOutline?: boolean
-    squarePfpBg?: string | null
+    squarePfp?: { circle: HTMLElement; bgColor: string }
   }) => Promise<string | null>
   recordTurntable: (opts?: { durationMs?: number; bgColor?: string }) => Promise<Blob | null>
 }

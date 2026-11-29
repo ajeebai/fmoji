@@ -1,205 +1,207 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { FaceLandmarker } from '@mediapipe/tasks-vision'
 import * as THREE from 'three'
-import { BlendshapeMap, HeadTransform } from '../types'
+import type { BlendshapeMap, HeadTransform } from '../types'
 
-export interface FaceTrackerState {
-  isActive: boolean
-  isLoading: boolean
-  error: string | null
-  videoRef: React.RefObject<HTMLVideoElement>
-  start: () => Promise<void>
-  stop: () => void
-  liveShapesRef: React.MutableRefObject<BlendshapeMap>
-  liveHeadRef: React.MutableRefObject<HeadTransform>
+type TrackingStatus = 'idle' | 'starting' | 'waiting' | 'tracking' | 'error'
+type Orientation = Pick<HeadTransform, 'pitch' | 'yaw' | 'roll'>
+
+const CENTER: Orientation = { pitch: 0, yaw: 0, roll: 0 }
+const WASM_URL = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.22-rc.20250304/wasm'
+const MODEL_URL = 'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task'
+
+function cameraError(error: unknown) {
+  if (error instanceof DOMException) {
+    if (error.name === 'NotAllowedError' || error.name === 'SecurityError') {
+      return 'Camera permission denied. Allow camera access in your browser and try again.'
+    }
+    if (error.name === 'NotFoundError') return 'No camera found. Connect a camera and try again.'
+    if (error.name === 'NotReadableError') return 'The camera is unavailable. Close other apps using it and try again.'
+  }
+  return 'Face tracking could not start. Check your connection and try again.'
 }
 
-const WASM_URL =
-  'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.22-rc.20250304/wasm'
-const MODEL_URL =
-  'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task'
+async function createLandmarker() {
+  const { FaceLandmarker, FilesetResolver } = await import('@mediapipe/tasks-vision')
+  const fileset = await FilesetResolver.forVisionTasks(WASM_URL)
+  const create = (delegate: 'GPU' | 'CPU') => FaceLandmarker.createFromOptions(fileset, {
+    baseOptions: { modelAssetPath: MODEL_URL, delegate },
+    runningMode: 'VIDEO',
+    numFaces: 1,
+    outputFaceBlendshapes: true,
+    outputFacialTransformationMatrixes: true,
+  })
+  try {
+    return await create('GPU')
+  } catch {
+    return create('CPU')
+  }
+}
 
-export function useFaceTracker(): FaceTrackerState {
-  const [isActive, setIsActive] = useState(false)
-  const [isLoading, setIsLoading] = useState(false)
+export function useFaceTracker() {
+  const [status, setStatus] = useState<TrackingStatus>('idle')
   const [error, setError] = useState<string | null>(null)
-
   const videoRef = useRef<HTMLVideoElement>(null)
   const landmarkerRef = useRef<FaceLandmarker | null>(null)
   const streamRef = useRef<MediaStream | null>(null)
   const rafRef = useRef<number | null>(null)
-  const lastVideoTimeRef = useRef<number>(-1)
-
+  const generation = useRef(0)
+  const running = useRef(false)
+  const measuredHead = useRef<Orientation>(CENTER)
+  const center = useRef<Orientation>(CENTER)
   const liveShapesRef = useRef<BlendshapeMap>({})
-  const liveHeadRef = useRef<HeadTransform>({
-    pitch: 0,
-    yaw: 0,
-    roll: 0,
-    gazeX: 0,
-    gazeY: 0,
-  })
+  const liveHeadRef = useRef<HeadTransform>({ ...CENTER, gazeX: 0, gazeY: 0 })
 
   const stop = useCallback(() => {
-    if (rafRef.current !== null) {
-      cancelAnimationFrame(rafRef.current)
-      rafRef.current = null
-    }
-    if (streamRef.current) {
-      streamRef.current.getTracks().forEach((t) => t.stop())
-      streamRef.current = null
-    }
-    if (videoRef.current) {
-      videoRef.current.srcObject = null
-    }
-    setIsActive(false)
-    setIsLoading(false)
+    generation.current++
+    running.current = false
+    if (rafRef.current !== null) cancelAnimationFrame(rafRef.current)
+    rafRef.current = null
+    streamRef.current?.getTracks().forEach((track) => track.stop())
+    streamRef.current = null
+    if (videoRef.current) videoRef.current.srcObject = null
+    liveShapesRef.current = {}
+    liveHeadRef.current = { ...CENTER, gazeX: 0, gazeY: 0 }
+    measuredHead.current = CENTER
+    center.current = CENTER
+    setStatus('idle')
+    setError(null)
+  }, [])
+
+  const recenter = useCallback(() => {
+    center.current = measuredHead.current
+    Object.assign(liveHeadRef.current, CENTER)
   }, [])
 
   const start = useCallback(async () => {
+    if (running.current) return
+    running.current = true
+    const ticket = ++generation.current
+    const fail = (message: string) => {
+      if (ticket !== generation.current) return
+      stop()
+      setError(message)
+      setStatus('error')
+    }
     setError(null)
-    setIsLoading(true)
+    setStatus('starting')
     try {
       if (!navigator.mediaDevices?.getUserMedia) {
-        throw new Error('Camera access is not supported in this browser.')
+        fail('Camera access is unavailable here. Open the studio on a secure page and try again.')
+        return
       }
-
       const stream = await navigator.mediaDevices.getUserMedia({
-        video: {
-          width: { ideal: 640 },
-          height: { ideal: 480 },
-          facingMode: 'user',
-        },
+        video: { width: { ideal: 640 }, height: { ideal: 480 }, facingMode: 'user' },
         audio: false,
       })
+      if (ticket !== generation.current) {
+        stream.getTracks().forEach((track) => track.stop())
+        return
+      }
       streamRef.current = stream
-
-      if (videoRef.current) {
-        videoRef.current.srcObject = stream
-        await videoRef.current.play()
+      for (const track of stream.getVideoTracks()) {
+        track.addEventListener('ended', () => fail('The camera disconnected. Reconnect it and try again.'), { once: true })
       }
-
-      // Lazy-load @mediapipe/tasks-vision only on first Live Camera click -> fast initial load!
-      if (!landmarkerRef.current) {
-        const { FaceLandmarker: FL, FilesetResolver } = await import('@mediapipe/tasks-vision')
-        const fileset = await FilesetResolver.forVisionTasks(WASM_URL)
-        landmarkerRef.current = await FL.createFromOptions(fileset, {
-          baseOptions: {
-            modelAssetPath: MODEL_URL,
-            delegate: 'GPU',
-          },
-          runningMode: 'VIDEO',
-          numFaces: 1,
-          outputFaceBlendshapes: true,
-          outputFacialTransformationMatrixes: true,
-        })
+      const video = videoRef.current
+      if (!video) {
+        fail('The camera preview could not open. Try again.')
+        return
       }
-
-      setIsActive(true)
-      setIsLoading(false)
-
-      const mat4 = new THREE.Matrix4()
-      const euler = new THREE.Euler(0, 0, 0, 'YXZ')
-
-      const detectLoop = () => {
-        const video = videoRef.current
-        const landmarker = landmarkerRef.current
-        if (!video || !landmarker || !streamRef.current) return
-
-        if (video.readyState >= 2 && video.currentTime !== lastVideoTimeRef.current) {
-          lastVideoTimeRef.current = video.currentTime
-          const result = landmarker.detectForVideo(video, performance.now())
-
-          if (result.faceBlendshapes?.[0]?.categories) {
-            const next: BlendshapeMap = {}
-            let lookOutL = 0
-            let lookInL = 0
-            let lookUpL = 0
-            let lookDownL = 0
-
-            for (const cat of result.faceBlendshapes[0].categories) {
-              const name = cat.categoryName
-              const val = Math.min(1, Math.max(0, cat.score))
-              if (name === 'eyeLookOutLeft') lookOutL = val
-              else if (name === 'eyeLookInLeft') lookInL = val
-              else if (name === 'eyeLookUpLeft') lookUpL = val
-              else if (name === 'eyeLookDownLeft') lookDownL = val
-
-              const prev = liveShapesRef.current[name] ?? 0
-              const boost =
-                name.startsWith('mouthSmile') || name.startsWith('brow')
-                  ? 1.15
-                  : name === 'jawOpen'
-                    ? 1.1
-                    : 1.0
-              next[name] = prev * 0.45 + Math.min(1, val * boost) * 0.55
-            }
-            liveShapesRef.current = next
-
-            const targetGazeX = THREE.MathUtils.clamp((lookInL - lookOutL) * 1.4, -1, 1)
-            const targetGazeY = THREE.MathUtils.clamp((lookUpL - lookDownL) * 1.4, -1, 1)
-            liveHeadRef.current.gazeX = THREE.MathUtils.lerp(
-              liveHeadRef.current.gazeX,
-              targetGazeX,
-              0.45
-            )
-            liveHeadRef.current.gazeY = THREE.MathUtils.lerp(
-              liveHeadRef.current.gazeY,
-              targetGazeY,
-              0.45
-            )
-          }
-
-          if (result.facialTransformationMatrixes?.[0]?.data) {
-            mat4.fromArray(result.facialTransformationMatrixes[0].data)
-            euler.setFromRotationMatrix(mat4, 'YXZ')
-            const targetPitch = THREE.MathUtils.clamp(euler.x * 0.9, -0.55, 0.55)
-            const targetYaw = THREE.MathUtils.clamp(-euler.y * 0.95, -0.75, 0.75)
-            const targetRoll = THREE.MathUtils.clamp(-euler.z * 0.85, -0.45, 0.45)
-
-            liveHeadRef.current.pitch = THREE.MathUtils.lerp(
-              liveHeadRef.current.pitch,
-              targetPitch,
-              0.35
-            )
-            liveHeadRef.current.yaw = THREE.MathUtils.lerp(
-              liveHeadRef.current.yaw,
-              targetYaw,
-              0.35
-            )
-            liveHeadRef.current.roll = THREE.MathUtils.lerp(
-              liveHeadRef.current.roll,
-              targetRoll,
-              0.35
-            )
-          }
+      video.srcObject = stream
+      await video.play()
+      if (ticket !== generation.current) return
+      let landmarker = landmarkerRef.current
+      if (!landmarker) {
+        landmarker = await createLandmarker()
+        if (ticket !== generation.current) {
+          landmarker.close()
+          return
         }
-
-        rafRef.current = requestAnimationFrame(detectLoop)
+        landmarkerRef.current = landmarker
       }
+      setStatus('waiting')
+      const detector = landmarker
+      const matrix = new THREE.Matrix4()
+      const euler = new THREE.Euler(0, 0, 0, 'YXZ')
+      let lastVideoTime = -1
+      let lastFaceTime = -Infinity
+      let tracking = false
 
-      rafRef.current = requestAnimationFrame(detectLoop)
+      const detect = (time: number) => {
+        if (ticket !== generation.current) return
+        try {
+          if (video.readyState >= 2 && video.currentTime !== lastVideoTime) {
+            lastVideoTime = video.currentTime
+            const result = detector.detectForVideo(video, time)
+            const categories = result.faceBlendshapes?.[0]?.categories
+            if (categories?.length) {
+              lastFaceTime = time
+              if (!tracking) {
+                tracking = true
+                setStatus('tracking')
+              }
+              const scores: BlendshapeMap = {}
+              const next: BlendshapeMap = {}
+              for (const { categoryName: name, score } of categories) {
+                const val = THREE.MathUtils.clamp(score, 0, 1)
+                scores[name] = val
+                const boost = name.startsWith('mouthSmile') || name.startsWith('brow') ? 1.15
+                  : name === 'jawOpen' ? 1.1 : 1
+                next[name] = THREE.MathUtils.lerp(liveShapesRef.current[name] ?? 0, Math.min(1, val * boost), 0.55)
+              }
+              liveShapesRef.current = next
+              const gazeX = ((scores.eyeLookInLeft ?? 0) - (scores.eyeLookOutLeft ?? 0)) * 1.4
+              const gazeY = ((scores.eyeLookUpLeft ?? 0) - (scores.eyeLookDownLeft ?? 0)) * 1.4
+              const head = liveHeadRef.current
+              head.gazeX = THREE.MathUtils.lerp(head.gazeX, THREE.MathUtils.clamp(gazeX, -1, 1), 0.45)
+              head.gazeY = THREE.MathUtils.lerp(head.gazeY, THREE.MathUtils.clamp(gazeY, -1, 1), 0.45)
+
+              const transform = result.facialTransformationMatrixes?.[0]?.data
+              if (transform) {
+                euler.setFromRotationMatrix(matrix.fromArray(transform), 'YXZ')
+                const pose = { pitch: euler.x * 0.9, yaw: -euler.y * 0.95, roll: -euler.z * 0.85 }
+                measuredHead.current = pose
+                head.pitch = THREE.MathUtils.lerp(head.pitch, THREE.MathUtils.clamp(pose.pitch - center.current.pitch, -0.55, 0.55), 0.35)
+                head.yaw = THREE.MathUtils.lerp(head.yaw, THREE.MathUtils.clamp(pose.yaw - center.current.yaw, -0.75, 0.75), 0.35)
+                head.roll = THREE.MathUtils.lerp(head.roll, THREE.MathUtils.clamp(pose.roll - center.current.roll, -0.45, 0.45), 0.35)
+              }
+            }
+          }
+
+          if (tracking && time - lastFaceTime > 400) {
+            tracking = false
+            liveShapesRef.current = {}
+            liveHeadRef.current = { ...CENTER, gazeX: 0, gazeY: 0 }
+            setStatus('waiting')
+          }
+          rafRef.current = requestAnimationFrame(detect)
+        } catch {
+          detector.close()
+          landmarkerRef.current = null
+          fail('Face tracking paused unexpectedly. Try reconnecting the camera.')
+        }
+      }
+      rafRef.current = requestAnimationFrame(detect)
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Unable to start face tracking.'
-      setError(msg)
-      stop()
+      fail(cameraError(err))
     }
   }, [stop])
 
-  useEffect(() => {
-    return () => {
-      stop()
-      landmarkerRef.current?.close()
-      landmarkerRef.current = null
-    }
+  useEffect(() => () => {
+    stop()
+    landmarkerRef.current?.close()
+    landmarkerRef.current = null
   }, [stop])
 
   return {
-    isActive,
-    isLoading,
+    status,
+    isActive: status === 'tracking' || status === 'waiting',
+    isLoading: status === 'starting',
     error,
     videoRef,
     start,
     stop,
+    recenter,
     liveShapesRef,
     liveHeadRef,
   }

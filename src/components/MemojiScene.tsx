@@ -1,3 +1,4 @@
+import { EDITION_LIGHTS } from '../styleCatalog'
 import { Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import { Canvas, useFrame, useThree } from '@react-three/fiber'
 import { ContactShadows, Environment, Lightformer, OrbitControls } from '@react-three/drei'
@@ -10,13 +11,20 @@ import {
   CartoonAnimStyle,
   HeadTransform,
   MemojiConfig,
+  LightingPreset,
+  SceneCaptureState,
   SceneExporter,
+  TattooAnchor,
 } from '../types'
-import { applyDieCutStickerOutline } from '../utils/exportStudio'
-import { FetumojiModel } from './FetumojiModel'
+import { applyDieCutStickerOutline, cropProfilePicture } from '../utils/exportStudio'
+import type { SpeechDrive } from '../speech/visemes'
+import { ACCESSORIES_MODEL_URL, FetumojiModel } from './FetumojiModel'
+import { WardrobeThumbnails } from './WardrobeThumbnails'
 
 interface MemojiSceneProps {
   config: MemojiConfig
+  lighting: LightingPreset
+  pfpCircleRef: React.RefObject<HTMLDivElement> | null
   manualShapes: BlendshapeMap
   manualHead: HeadTransform
   animStyle: CartoonAnimStyle
@@ -25,207 +33,221 @@ interface MemojiSceneProps {
   cameraView: CameraAnglePreset
   cameraViewTrigger: number
   isLive: boolean
+  speechRef: React.MutableRefObject<SpeechDrive | null>
   liveShapesRef: React.MutableRefObject<BlendshapeMap>
   liveHeadRef: React.MutableRefObject<HeadTransform>
   selectedTattooId: string | null
   isTattooTab: boolean
-  isDraggingTattoo: boolean
+  tattooInteraction: boolean
   onSelectTattoo: (id: string | null) => void
-  onMoveTattoo: (id: string, u: number, v: number) => void
-  onDraggingTattooChange: (dragging: boolean) => void
+  onMoveTattoo: (id: string, anchor: TattooAnchor) => void
   onRegisterExporter: (exporter: SceneExporter) => void
+  onWardrobeThumbnail: (key: string, image: string) => void
+  onShuffle?: () => void
 }
 
 interface TurntableState {
-  active: boolean
   startTime: number
   durationMs: number
   startAngle: number
   radius: number
   height: number
-  resolve: (blob: Blob | null) => void
-  recorder: MediaRecorder | null
-  chunks: Blob[]
-  prevBg: THREE.Color | THREE.Texture | null
-  prevClearAlpha: number
+  recorder: MediaRecorder
+  finish: (error?: Error) => void
 }
 
-/**
- * Unified Camera Rig + High-Res Transparent PNG / Die-Cut Sticker / Square PFP & 360° Turntable Video Exporter
- */
+const CAMERA_POSITIONS: Record<CameraAnglePreset, [number, number, number]> = {
+  front: [0, -0.1, 4.7],
+  threeQuarter: [1.18, -0.02, 4.56],
+  back: [1.5, 0.14, -4.46],
+}
+
 function CameraAndExportRig({
   cameraView,
   cameraViewTrigger,
+  pfpCircleRef,
   bgColor,
-  isDraggingTattoo,
-  suppressGizmoRef,
+  captureRef,
   onRegisterExporter,
 }: {
   cameraView: CameraAnglePreset
   cameraViewTrigger: number
+  pfpCircleRef: React.RefObject<HTMLDivElement> | null
   bgColor: string
-  isDraggingTattoo: boolean
-  suppressGizmoRef: React.MutableRefObject<boolean>
+  captureRef: React.MutableRefObject<SceneCaptureState>
   onRegisterExporter: (exporter: SceneExporter) => void
 }) {
   const controlsRef = useRef<OrbitControlsImpl>(null)
-  const { gl, scene, camera } = useThree()
+  const { gl, scene, camera, size } = useThree()
   const animGoalRef = useRef<THREE.Vector3 | null>(null)
   const turntableRef = useRef<TurntableState | null>(null)
+  const orbitPath = useMemo(() => ({
+    current: new THREE.Spherical(), goal: new THREE.Spherical(), offset: new THREE.Vector3(),
+  }), [])
 
   useEffect(() => {
-    if (cameraViewTrigger === 0) return
-    if (cameraView === 'front') {
-      animGoalRef.current = new THREE.Vector3(0.0, -0.1, 4.7)
-    } else if (cameraView === 'threeQuarter') {
-      animGoalRef.current = new THREE.Vector3(1.18, -0.02, 4.56)
-    } else if (cameraView === 'back') {
-      animGoalRef.current = new THREE.Vector3(1.5, 0.14, -4.46)
+    if (!(camera instanceof THREE.PerspectiveCamera)) return
+    const applyFraming = () => {
+      const { width, height } = size
+      if (!width || !height) return
+      const aspectMargin = Number(getComputedStyle(gl.domElement).getPropertyValue('--avatar-aspect-margin')) || 0.84
+      const studioZoom = Math.min(1, width / (height * aspectMargin))
+      const circle = pfpCircleRef?.current?.getBoundingClientRect()
+      camera.zoom = studioZoom
+      if (circle && circle.width > 0) {
+        const stage = gl.domElement.getBoundingClientRect()
+        camera.zoom = Math.min(studioZoom, 1.30 * circle.width / height)
+        camera.setViewOffset(
+          width, height,
+          width / 2 - (circle.left - stage.left + circle.width / 2),
+          height / 2 - (circle.top - stage.top + circle.height / 2) - circle.height * 0.055,
+          width, height
+        )
+      } else {
+        camera.clearViewOffset()
+        camera.updateProjectionMatrix()
+      }
     }
+    applyFraming()
+    const frame = pfpCircleRef?.current
+    if (!frame) return
+    const observer = new ResizeObserver(applyFraming)
+    observer.observe(frame.parentElement ?? frame)
+    return () => observer.disconnect()
+  }, [camera, gl, pfpCircleRef, size])
+
+  useEffect(() => {
+    if (cameraViewTrigger > 0) animGoalRef.current = new THREE.Vector3(...CAMERA_POSITIONS[cameraView])
   }, [cameraView, cameraViewTrigger])
 
   useEffect(() => {
+    const hideGizmo = (hidden: boolean) => {
+      captureRef.current.hideTattooGizmo = hidden
+      captureRef.current.refreshTattooGizmo?.()
+    }
+    const checkReady = () => {
+      if (turntableRef.current) throw new Error('Wait for the turntable to finish before exporting.')
+      if (!scene.getObjectByName('FetumojiRoot')) throw new Error('The character is still loading. Try again in a moment.')
+      if (gl.getContext().isContextLost()) throw new Error('The studio lost its graphics connection. Reload and try again.')
+    }
     const exporter: SceneExporter = {
       exportPng: async (opts) => {
-        const scale = opts?.scale ?? 2
-        const dieCutOutline = Boolean(opts?.dieCutOutline)
-        const squarePfpBg = opts?.squarePfpBg ?? null
-
+        checkReady()
         const prevPR = gl.getPixelRatio()
         const prevClearAlpha = gl.getClearAlpha()
         const prevBg = scene.background
-        const targetPR = Math.min(3, Math.max(prevPR, scale))
+        const targetPR = Math.min(3, Math.max(prevPR, opts?.scale ?? 2))
+        let rawUrl: string | null
+        let strokePx = 0
 
-        suppressGizmoRef.current = true
-        // Wait 1 RAF so tattoo gizmo ring hides cleanly before snapshot
-        await new Promise((r) => requestAnimationFrame(r))
-
+        // Render immediately from the current camera and the already-displayed morph weights.
+        hideGizmo(true)
         try {
           scene.background = null
           gl.setClearAlpha(0)
           gl.setPixelRatio(targetPR)
           gl.render(scene, camera)
-          const rawUrl = gl.domElement.toDataURL('image/png')
 
-          if (squarePfpBg) {
-            // Render crisp 1080×1080 square Instagram PFP centered on the head with studio radial gradient!
-            return await new Promise<string>((resolve) => {
-              const img = new Image()
-              img.onload = () => {
-                const out = document.createElement('canvas')
-                out.width = 1080
-                out.height = 1080
-                const ctx = out.getContext('2d')!
-                const grad = ctx.createRadialGradient(540, 460, 60, 540, 540, 760)
-                grad.addColorStop(0, '#ffffff44')
-                grad.addColorStop(1, '#00000018')
-                ctx.fillStyle = squarePfpBg
-                ctx.fillRect(0, 0, 1080, 1080)
-                ctx.fillStyle = grad
-                ctx.fillRect(0, 0, 1080, 1080)
-                // Crop centered square matching the full circular IG PFP preview ring!
-                const side = Math.min(img.width, img.height) * 0.84
-                const sx = (img.width - side) * 0.5
-                const sy = Math.max(0, img.height * 0.44 - side * 0.5)
-                ctx.drawImage(img, sx, sy, side, side, 0, 0, 1080, 1080)
-                resolve(out.toDataURL('image/png'))
-              }
-              img.onerror = () => resolve(rawUrl)
-              img.src = rawUrl
-            })
+          if (opts?.squarePfp) {
+            const { circle, bgColor } = opts.squarePfp
+            rawUrl = cropProfilePicture(gl.domElement, circle, bgColor)
+          } else {
+            rawUrl = gl.domElement.toDataURL('image/png')
+            strokePx = Math.round(Math.max(12, Math.min(28, gl.domElement.width * 0.014)))
           }
-
-          if (dieCutOutline) {
-            const strokePx = Math.round(Math.max(12, Math.min(28, gl.domElement.width * 0.014)))
-            return await applyDieCutStickerOutline(rawUrl, strokePx)
-          }
-          return rawUrl
         } finally {
-          suppressGizmoRef.current = false
           gl.setPixelRatio(prevPR)
           gl.setClearAlpha(prevClearAlpha)
           scene.background = prevBg
+          hideGizmo(false)
           gl.render(scene, camera)
         }
+        if (!rawUrl?.startsWith('data:image/png')) throw new Error('Could not create the PNG. Adjust the framing and try again.')
+        return opts?.dieCutOutline ? applyDieCutStickerOutline(rawUrl, strokePx) : rawUrl
       },
 
       recordTurntable: (opts) => {
-        return new Promise((resolve) => {
-          if (turntableRef.current?.active || typeof MediaRecorder === 'undefined') {
-            resolve(null)
-            return
-          }
-          const durationMs = opts?.durationMs ?? 3600
+        return new Promise((resolve, reject) => {
+          checkReady()
           const canvas = gl.domElement
-          if (!canvas.captureStream) {
-            resolve(null)
-            return
+          const controls = controlsRef.current
+          if (!controls || !canvas.captureStream || typeof MediaRecorder === 'undefined') {
+            throw new Error('This browser cannot record turntable video. PNG exports are available.')
           }
-
+          const mimeType = ['video/webm;codecs=vp9', 'video/webm', 'video/mp4']
+            .find((type) => MediaRecorder.isTypeSupported(type))
           const stream = canvas.captureStream(60)
-          const mimeType = MediaRecorder.isTypeSupported('video/webm;codecs=vp9')
-            ? 'video/webm;codecs=vp9'
-            : MediaRecorder.isTypeSupported('video/webm')
-              ? 'video/webm'
-              : ''
+          let recorder: MediaRecorder
+          try {
+            recorder = new MediaRecorder(stream, { mimeType, videoBitsPerSecond: 6_000_000 })
+          } catch (error) {
+            stream.getTracks().forEach((track) => track.stop())
+            throw error
+          }
 
           const chunks: Blob[] = []
-          const recorder = mimeType
-            ? new MediaRecorder(stream, { mimeType, videoBitsPerSecond: 6_000_000 })
-            : new MediaRecorder(stream)
-
-          recorder.ondataavailable = (ev) => {
-            if (ev.data && ev.data.size > 0) chunks.push(ev.data)
-          }
-
           const prevBg = scene.background
           const prevClearAlpha = gl.getClearAlpha()
-          const fillHex = opts?.bgColor ?? bgColor
-          scene.background = new THREE.Color(fillHex)
-          gl.setClearAlpha(1)
+          const position = camera.position.clone()
+          const quaternion = camera.quaternion.clone()
+          const controlsEnabled = controls.enabled
+          const wasFrozen = captureRef.current.freezePose
+          const gizmoWasHidden = captureRef.current.hideTattooGizmo
+          let finished = false
+          const finish = (error?: Error) => {
+            if (finished) return
+            finished = true
+            turntableRef.current = null
+            stream.getTracks().forEach((track) => track.stop())
+            scene.background = prevBg
+            gl.setClearAlpha(prevClearAlpha)
+            camera.position.copy(position)
+            camera.quaternion.copy(quaternion)
+            controls.enabled = controlsEnabled
+            captureRef.current.freezePose = wasFrozen
+            hideGizmo(gizmoWasHidden)
+            if (error) reject(error)
+            else resolve(chunks.length ? new Blob(chunks, { type: recorder.mimeType }) : null)
+          }
 
-          const radius = Math.hypot(camera.position.x, camera.position.z) || 4.65
-          const startAngle = Math.atan2(camera.position.x, camera.position.z)
-          const height = camera.position.y
-
+          recorder.ondataavailable = (event) => {
+            if (event.data.size > 0) chunks.push(event.data)
+          }
+          recorder.onstop = () => finish()
+          recorder.onerror = () => finish(new Error('Video recording stopped. Try the turntable again.'))
           animGoalRef.current = null
-          suppressGizmoRef.current = true
+          controls.enabled = false
+          captureRef.current.freezePose = true
+          hideGizmo(true)
+          scene.background = new THREE.Color(opts?.bgColor ?? bgColor)
+          gl.setClearAlpha(1)
           turntableRef.current = {
-            active: true,
             startTime: performance.now(),
-            durationMs,
-            startAngle,
-            radius,
-            height,
-            resolve,
+            durationMs: opts?.durationMs ?? 3600,
+            startAngle: Math.atan2(position.x, position.z),
+            radius: Math.hypot(position.x, position.z) || 4.65,
+            height: position.y,
             recorder,
-            chunks,
-            prevBg,
-            prevClearAlpha,
+            finish,
           }
-
-          recorder.onstop = () => {
-            const st = turntableRef.current
-            if (st) {
-              scene.background = st.prevBg
-              gl.setClearAlpha(st.prevClearAlpha)
-              turntableRef.current = null
-            }
-            suppressGizmoRef.current = false
-            const blob = new Blob(chunks, { type: mimeType || 'video/webm' })
-            resolve(blob.size > 0 ? blob : null)
+          try {
+            recorder.start()
+          } catch {
+            finish(new Error('Video recording could not start. Try again.'))
           }
-
-          recorder.start()
         })
       },
     }
     onRegisterExporter(exporter)
-  }, [gl, scene, camera, bgColor, suppressGizmoRef, onRegisterExporter])
+  }, [gl, scene, camera, bgColor, captureRef, onRegisterExporter])
+
+  useEffect(() => () => {
+    turntableRef.current?.finish(new Error('The studio closed before the recording finished.'))
+  }, [])
 
   useFrame((_, delta) => {
     const tt = turntableRef.current
-    if (tt && tt.active && controlsRef.current) {
+    if (tt && controlsRef.current) {
       const elapsed = performance.now() - tt.startTime
       const t = Math.min(1, elapsed / tt.durationMs)
       const ease = t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2
@@ -233,19 +255,22 @@ function CameraAndExportRig({
       camera.position.set(Math.sin(angle) * tt.radius, tt.height, Math.cos(angle) * tt.radius)
       controlsRef.current.update()
 
-      if (t >= 1) {
-        tt.active = false
-        if (tt.recorder && tt.recorder.state !== 'inactive') {
-          tt.recorder.stop()
-        }
-      }
+      if (t >= 1 && tt.recorder.state !== 'inactive') tt.recorder.stop()
       return
     }
 
-    if (!animGoalRef.current || !controlsRef.current) return
-    const dt = Math.min(delta, 0.05)
-    camera.position.lerp(animGoalRef.current, Math.min(1, dt * 7.5))
-    controlsRef.current.update()
+    const controls = controlsRef.current
+    if (!animGoalRef.current || !controls || !controls.enabled) return
+    const { current, goal, offset } = orbitPath
+    current.setFromVector3(offset.copy(camera.position).sub(controls.target))
+    goal.setFromVector3(offset.copy(animGoalRef.current).sub(controls.target))
+    const angle = goal.theta - current.theta
+    const step = 1 - Math.exp(-10 * delta)
+    current.theta += Math.atan2(Math.sin(angle), Math.cos(angle)) * step
+    current.phi = THREE.MathUtils.lerp(current.phi, goal.phi, step)
+    current.radius = THREE.MathUtils.lerp(current.radius, goal.radius, step)
+    camera.position.copy(offset.setFromSpherical(current).add(controls.target))
+    controls.update()
     if (camera.position.distanceTo(animGoalRef.current) < 0.02) {
       animGoalRef.current = null
     }
@@ -254,7 +279,7 @@ function CameraAndExportRig({
   return (
     <OrbitControls
       ref={controlsRef}
-      enabled={!isDraggingTattoo}
+      makeDefault
       target={[0, -0.22, 0]}
       enablePan={false}
       enableZoom={true}
@@ -271,9 +296,6 @@ function CameraAndExportRig({
   )
 }
 
-/**
- * 5 Sharply Differentiated Studio Lighting Moods + Dynamic Background Bounce
- */
 function StudioLights({
   lighting,
   bgColor,
@@ -281,6 +303,7 @@ function StudioLights({
   lighting: MemojiConfig['lighting']
   bgColor: string
 }) {
+  const rig = lighting === 'apple' || lighting === 'warm' ? undefined : EDITION_LIGHTS[lighting]
   const { bgTint, bgBounceStrength } = useMemo(() => {
     const c = new THREE.Color(bgColor)
     const hsl = { h: 0, s: 0, l: 0 }
@@ -290,14 +313,8 @@ function StudioLights({
       Math.min(1, hsl.s * 0.95),
       Math.max(0.28, Math.min(0.82, hsl.l))
     )
-    const moodScale: Record<MemojiConfig['lighting'], number> = {
-      apple: 1.0,
-      warm: 0.72,
-      rim: 0.32,
-      neon: 0.26,
-      noir: 0.12,
-    }
-    const strength = (0.42 + hsl.s * 0.74) * moodScale[lighting]
+    const moodScale = lighting === 'apple' ? 1 : lighting === 'warm' ? 0.72 : 0.42
+    const strength = (0.42 + hsl.s * 0.74) * moodScale
     return { bgTint: `#${bounce.getHexString()}`, bgBounceStrength: strength }
   }, [bgColor, lighting])
 
@@ -318,15 +335,9 @@ function StudioLights({
     <>
       <hemisphereLight
         args={[
-          lighting === 'noir' ? '#cbd5e1' : lighting === 'warm' ? '#fff2de' : '#ffffff',
+          lighting === 'warm' ? '#fff2de' : '#ffffff',
           bgTint,
-          lighting === 'noir'
-            ? 0.08
-            : lighting === 'neon'
-              ? 0.14
-              : lighting === 'rim'
-                ? 0.18
-                : 0.34 + bgBounceStrength * 0.32,
+          0.34 + bgBounceStrength * 0.32,
         ]}
       />
       <directionalLight
@@ -339,6 +350,14 @@ function StudioLights({
         intensity={0.85 * bgBounceStrength}
         color={bgTint}
       />
+
+      {rig && (
+        <>
+          <directionalLight position={[rig.angle, rig.height, 3.9]} intensity={rig.powers[0]} color={rig.key} {...shadowProps} />
+          <directionalLight position={[-3.2, 0.9, 2.5]} intensity={rig.powers[1]} color={rig.fill} />
+          <directionalLight position={[3.3, 1.5, -3]} intensity={rig.powers[2]} color={rig.rim} />
+        </>
+      )}
 
       {lighting === 'apple' && (
         <>
@@ -357,40 +376,14 @@ function StudioLights({
           <directionalLight position={[0.2, 2.2, -3.8]} intensity={1.75} color="#ffd57a" />
         </>
       )}
-
-      {lighting === 'neon' && (
-        <>
-          <ambientLight intensity={0.1} color="#1e1b4b" />
-          <directionalLight position={[0.8, 2.8, 3.8]} intensity={0.62} color="#f5f3ff" {...shadowProps} />
-          <pointLight position={[-3.0, 1.1, 2.4]} intensity={16.5} color="#ff1e8e" distance={11} />
-          <pointLight position={[3.0, 0.7, 2.2]} intensity={16.5} color="#00f0ff" distance={11} />
-          <directionalLight position={[0, 2.6, -3.4]} intensity={2.45} color="#a855f7" />
-        </>
-      )}
-
-      {lighting === 'rim' && (
-        <>
-          <ambientLight intensity={0.07} color="#0f172a" />
-          <directionalLight position={[1.4, 2.0, 3.8]} intensity={0.68} color="#e2e8f0" {...shadowProps} />
-          <directionalLight position={[-3.6, 2.4, -2.5]} intensity={3.35} color="#38bdf8" />
-          <directionalLight position={[3.6, 1.2, -2.5]} intensity={2.95} color="#fb7185" />
-          <directionalLight position={[0.0, -2.2, -2.8]} intensity={1.1} color="#c084fc" />
-        </>
-      )}
-
-      {lighting === 'noir' && (
-        <>
-          <ambientLight intensity={0.025} color="#0b0f19" />
-          <directionalLight position={[4.8, 2.6, 1.3]} intensity={3.25} color="#ffffff" {...shadowProps} />
-          <directionalLight position={[-3.8, 0.9, -2.9]} intensity={1.85} color="#cbd5e1" />
-        </>
-      )}
     </>
   )
 }
 
 export function MemojiScene({
   config,
+  lighting,
+  pfpCircleRef,
   manualShapes,
   manualHead,
   animStyle,
@@ -399,18 +392,29 @@ export function MemojiScene({
   cameraView,
   cameraViewTrigger,
   isLive,
+  speechRef,
   liveShapesRef,
   liveHeadRef,
   selectedTattooId,
   isTattooTab,
-  isDraggingTattoo,
+  tattooInteraction,
   onSelectTattoo,
   onMoveTattoo,
-  onDraggingTattooChange,
   onRegisterExporter,
+  onWardrobeThumbnail,
+  onShuffle,
 }: MemojiSceneProps) {
-  const suppressGizmoRef = useRef(false)
+  const captureRef = useRef<SceneCaptureState>({ freezePose: false, hideTattooGizmo: false })
+  const initialView = useRef(cameraView)
+  const [compact, setCompact] = useState(false)
   const [envBg, setEnvBg] = useState(config.bgColor)
+  useEffect(() => {
+    const query = window.matchMedia('(max-width: 639px) and (pointer: coarse)')
+    const update = () => setCompact(query.matches)
+    update()
+    query.addEventListener('change', update)
+    return () => query.removeEventListener('change', update)
+  }, [])
   useEffect(() => {
     const id = window.setTimeout(() => {
       setEnvBg(config.bgColor)
@@ -419,43 +423,7 @@ export function MemojiScene({
   }, [config.bgColor])
 
   const envMood = useMemo(() => {
-    if (config.lighting === 'noir') {
-      return {
-        overhead: 0.16,
-        overheadColor: '#d4dce8',
-        sideL: 0.25,
-        sideLColor: '#1e293b',
-        sideR: 0.35,
-        sideRColor: '#64748b',
-        ring: 1.4,
-        ringColor: '#cbd5e1',
-      }
-    }
-    if (config.lighting === 'neon') {
-      return {
-        overhead: 0.35,
-        overheadColor: '#a855f7',
-        sideL: 3.4,
-        sideLColor: '#ff1e8e',
-        sideR: 3.4,
-        sideRColor: '#00f0ff',
-        ring: 3.2,
-        ringColor: '#9333ea',
-      }
-    }
-    if (config.lighting === 'rim') {
-      return {
-        overhead: 0.28,
-        overheadColor: '#94a3b8',
-        sideL: 2.8,
-        sideLColor: '#38bdf8',
-        sideR: 2.6,
-        sideRColor: '#fb7185',
-        ring: 3.6,
-        ringColor: '#e0f2fe',
-      }
-    }
-    if (config.lighting === 'warm') {
+    if (lighting === 'warm') {
       return {
         overhead: 1.05,
         overheadColor: '#ffdfa8',
@@ -477,26 +445,26 @@ export function MemojiScene({
       ring: 2.6,
       ringColor: envBg,
     }
-  }, [config.lighting, envBg])
+  }, [lighting, envBg])
 
   return (
     <Canvas
       shadows
-      dpr={[1, 2]}
-      camera={{ position: [1.18, -0.02, 4.56], fov: 35 }}
+      dpr={[1, compact ? 1.5 : 2]}
+      camera={{ position: CAMERA_POSITIONS[initialView.current], fov: 35 }}
       gl={{
         antialias: true,
         alpha: true,
         preserveDrawingBuffer: true,
         toneMapping: THREE.ACESFilmicToneMapping,
-        toneMappingExposure: config.lighting === 'noir' ? 0.96 : 1.04,
+        toneMappingExposure: 1.04,
       }}
       className="h-full w-full"
     >
-      <StudioLights lighting={config.lighting} bgColor={config.bgColor} />
+      <StudioLights lighting={lighting} bgColor={config.bgColor} />
 
       <Suspense fallback={null}>
-        <Environment resolution={256} frames={1} key={`${envBg}_${config.lighting}`}>
+        <Environment resolution={256} frames={1} key={`${envBg}_${lighting}`}>
           <Lightformer
             form="circle"
             intensity={15.0}
@@ -551,6 +519,7 @@ export function MemojiScene({
           />
         </Environment>
 
+        <WardrobeThumbnails modelUrl={ACCESSORIES_MODEL_URL} onThumbnail={onWardrobeThumbnail} />
         <FetumojiModel
           config={config}
           manualShapes={manualShapes}
@@ -559,32 +528,35 @@ export function MemojiScene({
           fxType={fxType}
           presetTriggerCount={presetTriggerCount}
           isLive={isLive}
+          speechRef={speechRef}
           liveShapesRef={liveShapesRef}
           liveHeadRef={liveHeadRef}
           selectedTattooId={selectedTattooId}
           isTattooTab={isTattooTab}
           onSelectTattoo={onSelectTattoo}
           onMoveTattoo={onMoveTattoo}
-          onDraggingTattooChange={onDraggingTattooChange}
-          suppressGizmoRef={suppressGizmoRef}
+          tattooInteraction={tattooInteraction}
+          onShuffle={onShuffle}
+          captureRef={captureRef}
         />
 
         {/* Buoyant floating studio shadow well below the chin (generous airy gap above floor!) */}
         <ContactShadows
           position={[0, -1.38, 0]}
-          opacity={config.lighting === 'noir' ? 0.34 : 0.19}
+          opacity={0.19}
           scale={4.2}
           blur={3.2}
           far={2.7}
+          resolution={compact ? 256 : 512}
         />
       </Suspense>
 
       <CameraAndExportRig
         cameraView={cameraView}
         cameraViewTrigger={cameraViewTrigger}
+        pfpCircleRef={pfpCircleRef}
         bgColor={config.bgColor}
-        isDraggingTattoo={isDraggingTattoo}
-        suppressGizmoRef={suppressGizmoRef}
+        captureRef={captureRef}
         onRegisterExporter={onRegisterExporter}
       />
     </Canvas>

@@ -1,0 +1,104 @@
+"""Check the model nodes and expression bindings required by the web studio."""
+import argparse
+import json
+import math
+from pathlib import Path
+import struct
+
+
+def read_glb(path):
+    with path.open("rb") as file:
+        magic, version, size = struct.unpack("<4sII", file.read(12))
+        length, chunk_type = struct.unpack("<I4s", file.read(8))
+        if (magic, version, size, chunk_type) != (b"glTF", 2, path.stat().st_size, b"JSON"):
+            raise ValueError(f"{path.name} has an invalid glTF header")
+        return json.loads(file.read(length))
+
+
+def require(condition, message):
+    if not condition:
+        raise ValueError(message)
+
+
+def morphs(document, node):
+    mesh = document["meshes"][node["mesh"]]
+    names = set(mesh.get("extras", {}).get("targetNames", []))
+    require(
+        all(len(p.get("targets", [])) == len(names) for p in mesh["primitives"]),
+        f"{node['name']} has incomplete morph geometry",
+    )
+    return names
+
+
+def verify_models(output):
+    head = read_glb(output / "fetumoji_head.glb")
+    accessories = read_glb(output / "fetumoji_accessories.glb")
+    head_nodes = {node["name"]: node for node in head["nodes"]}
+    acc_nodes = {node["name"]: node for node in accessories["nodes"]}
+
+    skin_morphs = morphs(head, head_nodes["FetumojiHead"])
+    require(
+        {"jawOpen", "eyeBlinkLeft", "eyeBlinkRight", "mouthSmileLeft", "mouthSmileRight",
+         "cheekPuff", "noseSneerLeft", "noseSneerRight", "speechSeal", "speechBite"} <= skin_morphs,
+        "Head is missing a required expression",
+    )
+    require("beanieSeat" not in skin_morphs, "The beanie must fit without reshaping the head")
+    for part in ("TeethUpper", "TeethLower", "GumUpper", "GumLower", "Tongue"):
+        require("jawOpen" in morphs(head, head_nodes[part]), f"{part} no longer follows the jaw")
+
+    for part in ("NosePatchBase", "NosePatchPad"):
+        patch_morphs = morphs(accessories, acc_nodes[part])
+        require(
+            {"noseSneerLeft", "noseSneerRight"} <= patch_morphs <= skin_morphs,
+            f"{part} is missing compatible nose morphs",
+        )
+    gem_names = [name for name in acc_nodes if name.startswith("FaceGem_")]
+    require(len(gem_names) == 10, "The face gem set is incomplete")
+    require("speechTongue" in morphs(head, head_nodes["Tongue"]), "Tongue is missing its speech shape")
+    catalog = json.loads((Path(__file__).resolve().parents[1] / "src" / "wardrobeEdition.json").read_text())
+    for products in catalog.values():
+        for item in products.values():
+            node = acc_nodes.get(item["group"], {})
+            require(bool(node.get("children")), f"{item['label']} is missing geometry")
+    require("Acc_BucketHat" not in acc_nodes, "The felt beret replaces the bucket hat")
+    frame_names = ["Acc_GlassesRound", "Acc_Shades", "Acc_StarShades", "Acc_Visor", "Acc_Browline"] + [item["group"] for item in catalog["eyewear"].values()]
+    for part in gem_names + frame_names + ["Acc_BrowBar"]:
+        anchor = json.loads(acc_nodes[part]["extras"]["skinAnchor"])
+        poses = anchor["poses"]
+        require(poses and set(poses) <= skin_morphs, f"{part} is missing compatible skin anchors")
+        require(len(anchor["pivot"]) == 3 and all(len(pose) == 7 for pose in poses.values()),
+                f"{part} contains an invalid skin transform")
+
+    for name in frame_names:
+        fit = json.loads(acc_nodes[name]["extras"]["faceFit"])
+        require(set(fit) == {"skin", "patch", "gems", "brow"}, f"{name} has incomplete layer clearance")
+        require(all(math.isfinite(gap) and gap > 0.0 for gap in fit.values()), f"{name} has invalid offsets")
+    for name in frame_names:
+        for side in ("Left", "Right"):
+            support = name + "Nose" + side + "Pad"
+            require("mesh" in acc_nodes.get(support, {}), f"{name} is missing its {side.lower()} nose pad")
+    for item in catalog["headwear"].values():
+        crown = acc_nodes.get(item["group"] + "Felt", {})
+        require("mesh" in crown and "clothSettle" in morphs(accessories, crown),
+                f"{item['label']} is missing crown movement")
+        require(crown.get("extras", {}).get("sewnShell") is True, f"{item['label']} needs a joined shell")
+    for node in ("CrownPaddedFooting", "HPScalpPad", "HaloMount_1"):
+        require("mesh" in acc_nodes.get(node, {}), f"{node} is missing its contact geometry")
+    beanie = acc_nodes["CrestBeanie"]
+    require("mesh" in beanie and beanie.get("extras", {}).get("sewnShell") is True,
+            "The beanie needs a continuous shell and hem")
+    require("BeanieCuff" not in acc_nodes and "BeanieSeatLining" not in acc_nodes,
+            "The beanie hem must be part of the cloth mesh")
+    require(sum(name.startswith("EarCuffRail_") for name in acc_nodes) == 4, "The double-rail cuffs are incomplete")
+    print("Verified speech morphs, dental meshes, rigid anchors, layered fit data, and the bound beanie.")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "output",
+        nargs="?",
+        type=Path,
+        default=Path(__file__).resolve().parents[1] / "public" / "models",
+    )
+    verify_models(parser.parse_args().output)
