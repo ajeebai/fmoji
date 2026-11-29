@@ -2079,83 +2079,43 @@ for side, end_p in [(-1.0, visor_end_r), (1.0, visor_end_l)]:
     visor_parts.append(pod)
 join_to_group("Acc_Visor", visor_parts)
 
-# --- ACCESSORY 4: SCULPTED AIRPODS MAX-STYLE STUDIO CANS (EAR MUFFS SNUGLY OVER REAL EARS!) ---
+# --- ACCESSORY 4: SCULPT-FITTED STUDIO HEADPHONES ---
 hp_parts = []
 crest_max_z = max(v.co.z for v in head_obj.data.vertices)
-# Seat plush ear muffs snugly directly OVER the real ears (hugging ear root & mid-ear, zero outer gap!)
-cup_y = ear_root_l.y + 0.085
-cup_z = ear_root_l.z + 0.055
-ear_widths = []
+cup_y = ear_root_l.y + 0.092
+cup_z = ear_root_l.z + 0.044
+cup_seats = []
+cup_axis = Vector((0, cup_y, cup_z))
 for side in (-1, 1):
-    for iy in range(9):
-        for iz in range(11):
-            probe = (2.4 * side, cup_y - 0.29 + 0.58 * iy / 8, cup_z - 0.34 + 0.68 * iz / 10)
+    for row in range(1, 21):
+        for i in range(96):
+            profile = contact["cup_profile"](cup_axis, side, math.tau * i / 96, row / 20, 0)
+            probe = (2.4 * side, profile.y, profile.z)
             hit, _, _, _ = head_bvh.ray_cast(Vector(probe), Vector((-side, 0, 0)), 2.4)
             if hit is not None:
-                ear_widths.append(abs(hit.x))
-cup_x = max(ear_widths, default=ear_root_l.x) + 0.092
+                cup_seats.append((hit.x - profile.x) * side)
+cup_x = max(cup_seats, default=ear_root_l.x) + 0.074
 
-# Smooth contoured Apple canopy headband arching cleanly AROUND & OVER the twin crests from right above the ears!
-band_pts = []
-for k in range(41):
-    t = -1.0 + 2.0 * (k / 40.0)
-    ang = t * math.pi * 0.5
-    sa = math.sin(ang)
-    ca = math.cos(ang)
-    shoulder_clear = 0.25 * math.sin(abs(ang) * 2.0) * (1.0 if sa >= 0 else -1.0)
-    bx = sa * (cup_x + 0.05) + shoulder_clear
-    bz = cup_z + 0.44 + (ca ** 0.78) * (crest_max_z + 0.15 - (cup_z + 0.44))
-    # Sweeps gracefully forward from ear-centered cups toward the crown valley so it clears rear crests cleanly!
-    by = cup_y - 0.36 * (ca ** 1.12)
-    band_pts.append(Vector((bx, by, bz)))
-hp_parts.append(create_tube("HPBand", band_pts, lambda t: 0.084 - 0.020 * (abs(t - 0.5) * 2.0) ** 1.4, segs=18, mat=mat_acc_head))
-hp_parts.append(contact["headband_pad"](
-    "HPScalpPad", band_pts[17:24], head_bvh, mat_acc_cushion, wardrobe["mesh_object"],
-))
-
-for side in (-1.0, 1.0):
-    # Gentle yaw inward follows the natural ear & skull taper cleanly!
-    cup_rot = Matrix.Rotation(side * math.radians(-15.0), 3, 'Z')
-    cup_center = Vector((side * cup_x, cup_y, cup_z))
-
-    bpy.ops.mesh.primitive_uv_sphere_add(segments=32, ring_count=20, radius=1.0, location=(0, 0, 0))
-    cup = bpy.context.active_object
-    cup.name = f"HPCup_{side}"
-    for v in cup.data.vertices:
-        vx = v.co.x * 0.125
-        vy = v.co.y * 0.31
-        vz = v.co.z * 0.365
-        if side * v.co.x < 0:
-            vx *= 0.50
-        v.co = cup_center + (cup_rot @ Vector((vx, vy, vz)))
-    cup.data.update()
-    for p in cup.data.polygons:
-        p.use_smooth = True
-    cup.data.materials.append(mat_acc_head)
-    hp_parts.append(cup)
-
-    hp_parts.append(contact["ear_cushion"](
-        f"HPCushion_{side}", cup_center, side, contact_surfaces, mat_acc_cushion, wardrobe["mesh_object"],
+textile = make_acc_mat("AccHeadphoneTextile", (0.090, 0.135, 0.160), rough=0.91, metal=0, coat=0)
+binding = make_acc_mat("AccHeadphoneBinding", (0.060, 0.090, 0.111), rough=0.68, metal=0, coat=0.08)
+coating = make_acc_mat("AccHeadphoneShell", (0.090, 0.172, 0.203), rough=0.42, metal=0.42, coat=0.24)
+steel = make_acc_mat("AccHeadphoneSteel", (0.38, 0.45, 0.48), rough=0.32, metal=0.83, coat=0.18)
+canopy, hinges = contact["headphone_band"](
+    "HPCanopy", cup_x + 0.067, cup_y, cup_z + 0.48, contact_surfaces, textile, binding, wardrobe["mesh_object"],
+)
+hp_parts.append(canopy)
+for side, end in zip((-1, 1), hinges):
+    center = Vector((side * cup_x, cup_y, cup_z))
+    hp_parts.extend(contact["headphone_cup"](
+        f"HPCup_{side}", center, side, coating, binding, wardrobe["mesh_object"], create_tube,
     ))
-
-    # Machined stainless steel telescoping arm dropping straight from headband end into top of ear cup
-    end_pt = band_pts[-1 if side > 0 else 0]
-    bpy.ops.mesh.primitive_uv_sphere_add(segments=16, ring_count=12, radius=0.068, location=end_pt)
-    cap = bpy.context.active_object
-    cap.data.materials.append(mat_acc_metal)
-    for p in cap.data.polygons:
-        p.use_smooth = True
-    hp_parts.append(cap)
-
-    arm_p = [
-        end_pt + Vector((0, 0, 0.03)),
-        end_pt.lerp(cup_center + Vector((side * 0.01, 0, 0.34)), 0.55),
-        cup_center + Vector((side * 0.01, 0, 0.28)),
-        cup_center + Vector((side * 0.01, 0, 0.10)),
-    ]
-    hp_parts.append(create_tube(f"HPStem_{side}", arm_p, 0.042, segs=14, mat=mat_acc_metal))
-
-join_to_group("Acc_Headphones", hp_parts)
+    hinge = center + Vector((side * 0.078, 0.049, 0.358))
+    hp_parts.append(create_tube(f"HPSlider_{side}", [end + Vector((0, 0, 0.018)), end.lerp(hinge, 0.56), hinge],
+                                0.026, segs=14, mat=steel))
+    hp_parts.append(wardrobe["bead"](f"HPPivot_{side}", hinge, (0.042, 0.065, 0.043), binding))
+    button = center + Vector((side * 0.179, 0.076, 0.178))
+    hp_parts.append(wardrobe["bead"](f"HPButton_{side}", button, (0.014, 0.037, 0.032), steel))
+headphones_group = join_to_group("Acc_Headphones", hp_parts)
 
 # --- ACCESSORY 5: SCULPTED ROYAL MINI CROWN (SEATED FLUSH BETWEEN TWIN CRESTS!) ---
 crown_parts = []
@@ -2786,6 +2746,40 @@ for group_name in eyewear_groups:
             obj.parent = group
             acc_groups[group_name].append(obj)
 
+def worn_eyewear(name, weights, temples_only=False):
+    group, *parts = acc_groups[name]
+    if temples_only:
+        parts = [part for part in parts if "Arm_" in part.name]
+    transform = fit["placement"](anchors[group], weights)
+    clearances = eyewear_fit[group]
+    near = clearances["skin"]
+    travel = max(clearances.values()) - near
+    for lift in {max(near, value) for value in clearances.values()}:
+        translation = Vector((0.0, -lift, 0.0))
+        reach = (lift - near) / travel if travel else 0
+        yield fit["face_geometry"](parts, {"wearReach": reach}, lambda point: transform(point) + translation)
+
+
+# The foam follows the actual path of the eyewear where it meets the ear.
+# Keep this fitted relief local instead of cutting a groove around the pad.
+temple_points, temple_faces = [], []
+for weights in fit["FIT_POSES"].values():
+    for name in eyewear_groups:
+        for points, faces in worn_eyewear(name, weights, temples_only=True):
+            offset = len(temple_points)
+            temple_points.extend(points)
+            temple_faces.extend(tuple(i + offset for i in face) for face in faces
+                                if any(points[i].y > cup_y - 0.40 for i in face))
+cushion_surfaces = [*contact_surfaces, BVHTree.FromPolygons(temple_points, temple_faces)]
+for side in (-1, 1):
+    cushion = contact["ear_cushion"](
+        f"HPCushion_{side}", Vector((side * cup_x, cup_y, cup_z)), side,
+        cushion_surfaces, textile, wardrobe["mesh_object"],
+    )
+    cushion.parent = headphones_group
+    hp_parts.append(cushion)
+    acc_groups["Acc_Headphones"].append(cushion)
+
 headwear_parts = {
     "Beanie": beanie_parts, "Crown": crown_parts, "Halo": halo_parts, "Headphones": hp_parts,
     **{key: acc_groups[key][1:] for key in hat_groups},
@@ -2829,15 +2823,8 @@ for pose_name, weights in fit["FIT_POSES"].items():
         if any(state.overlap(brow) for state in states):
             raise RuntimeError(f"The brow bar intersects {hat} in {pose_name}")
     for name in eyewear_groups:
-        group, *parts = acc_groups[name]
-        transform = fit["placement"](anchors[group], weights)
-        clearances = eyewear_fit[group]
-        near = clearances["skin"]
-        travel = max(clearances.values()) - near
-        for lift in {max(near, value) for value in clearances.values()}:
-            translation = Vector((0.0, -lift, 0.0))
-            reach = (lift - near) / travel if travel else 0
-            worn = fit["tree_for"](parts, {"wearReach": reach}, step=lambda point: transform(point) + translation)
+        for points, faces in worn_eyewear(name, weights):
+            worn = BVHTree.FromPolygons(points, faces)
             for hat, states in hat_states.items():
                 if any(state.overlap(worn) for state in states):
                     raise RuntimeError(f"{name} intersects {hat} in {pose_name}")

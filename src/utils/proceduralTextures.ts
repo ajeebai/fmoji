@@ -336,6 +336,35 @@ export function createAcousticMeshTextures(): PBRTextureSet {
   return { bumpMap: finalizeTex(bCanvas, 3, 3, false) }
 }
 
+export function createHeadphoneWeaveTextures(): PBRTextureSet {
+  const size = 128
+  const color = document.createElement('canvas')
+  const height = document.createElement('canvas')
+  color.width = color.height = height.width = height.height = size
+  const colorContext = color.getContext('2d')!
+  const heightContext = height.getContext('2d')!
+  const colorPixels = colorContext.createImageData(size, size)
+  const heightPixels = heightContext.createImageData(size, size)
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const u = (x + y) / size * 24
+      const v = (y - x) / size * 24
+      const warp = Math.pow(0.5 + 0.5 * Math.cos(u * 2 * Math.PI), 1.8)
+      const weft = Math.pow(0.5 + 0.5 * Math.cos(v * 2 * Math.PI), 1.8)
+      const warpAbove = (Math.round(u) + Math.round(v)) % 2 === 0
+      const thread = Math.max(warp * (warpAbove ? 1 : 0.65), weft * (warpAbove ? 0.65 : 1))
+      const tone = Math.round(156 + thread * 99)
+      const level = Math.round(52 + thread * 187)
+      const index = (y * size + x) * 4
+      colorPixels.data.set([tone, tone, tone, 255], index)
+      heightPixels.data.set([level, level, level, 255], index)
+    }
+  }
+  colorContext.putImageData(colorPixels, 0, 0)
+  heightContext.putImageData(heightPixels, 0, 0)
+  return { map: finalizeTex(color, 1.35, 1.35, true), bumpMap: finalizeTex(height, 1.35, 1.35) }
+}
+
 /**
  * Authentic woven cotton bandage + micro-perforation breathing holes for Nose Band-Aid!
  */

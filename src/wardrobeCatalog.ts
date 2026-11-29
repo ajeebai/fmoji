@@ -15,7 +15,7 @@ export const HEADWEAR = [
   { id: 'none', label: 'None' },
   { id: 'beanie', label: 'Knit Beanie', icon: '🧶', product: ['Acc_Beanie'] },
   EDITION_HEADWEAR[0],
-  { id: 'headphones', label: 'Studio Cans', icon: '🎧', product: ['Acc_Headphones'] },
+  { id: 'headphones', label: 'Studio Cans', icon: '🎧', product: ['Acc_Headphones'], color: '#557581' },
   { id: 'crown', label: 'Royal Crown', icon: '👑', product: ['Acc_Crown'] },
   { id: 'halo', label: 'Halo', icon: '😇', product: ['Acc_Halo'] },
   ...EDITION_HEADWEAR.slice(1),

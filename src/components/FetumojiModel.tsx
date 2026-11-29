@@ -15,6 +15,7 @@ import {
 import {
   createAcetateTextures,
   createAcousticMeshTextures,
+  createHeadphoneWeaveTextures,
   createBandageTextures,
   createBrushedMetalTextures,
   createWoolFiberTextures,
@@ -29,7 +30,7 @@ import type { SpeechDrive } from '../speech/visemes'
 import { AnimeFxProps } from './AnimeFxProps'
 
 const HEAD_MODEL_URL = '/models/fetumoji_head.glb?v=22'
-export const ACCESSORIES_MODEL_URL = '/models/fetumoji_accessories.glb?v=31'
+export const ACCESSORIES_MODEL_URL = '/models/fetumoji_accessories.glb?v=32'
 
 interface FetumojiModelProps {
   config: MemojiConfig
@@ -156,6 +157,7 @@ export function FetumojiModel({
       metal: createBrushedMetalTextures(),
       acetate: createAcetateTextures(),
       mesh: createAcousticMeshTextures(),
+      headphoneWeave: createHeadphoneWeaveTextures(),
       bandage: createBandageTextures(),
     }),
     []
@@ -654,6 +656,22 @@ export function FetumojiModel({
               phys.metalness = 0.25
               phys.clearcoat = 1.0
               phys.iridescence = 0.55
+            } else if (m.name === 'AccHeadphoneTextile') {
+              phys.map = accTextures.headphoneWeave.map ?? null
+              phys.bumpMap = accTextures.headphoneWeave.bumpMap ?? null
+              phys.bumpScale = 0.0048
+              phys.roughness = 0.91
+              phys.clearcoat = 0.0
+              phys.sheen = 0.63
+              phys.sheenColor.set('#a9c1cc')
+              phys.sheenRoughness = 0.79
+            } else if (m.name === 'AccHeadphoneShell' || m.name === 'AccHeadphoneSteel') {
+              phys.clearcoat = 0.23
+              phys.clearcoatRoughness = 0.28
+              phys.bumpMap = accTextures.metal.bumpMap ?? null
+              phys.bumpScale = 0.0012
+            } else if (m.name === 'AccHeadphoneBinding') {
+              phys.clearcoat = 0.05
             } else if (m.name === 'AccCushion') {
               phys.color.set('#1e2028')
               phys.bumpMap = accTextures.mesh.bumpMap ?? null
@@ -861,6 +879,7 @@ export function FetumojiModel({
 
     const hat = EDITION_HEADWEAR.find(({ id }) => id === config.headwear)
     if (hat) accRefs.materials[`${hat.product[0]}Shell`]?.color.set(config.headwearColor)
+    accRefs.materials.AccHeadphoneShell?.color.set(config.headwearColor)
     const frame = EDITION_EYEWEAR.find(({ id }) => id === config.eyewear)
     if (frame) accRefs.materials[`${frame.product[0]}Frame`]?.color.set(config.eyewearColor)
 

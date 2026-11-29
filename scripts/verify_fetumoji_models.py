@@ -89,8 +89,13 @@ def verify_models(output):
     require(halo_parts == ["SculptedHalo"], "The floating halo should contain only its ring")
     require(acc_nodes["Acc_CourtCapFelt"].get("extras", {}).get("openCrown") is True,
             "The visor should leave the crown exposed")
-    for node in ("CrownPaddedFooting", "HPScalpPad"):
+    require("mesh" in acc_nodes.get("CrownPaddedFooting", {}), "The crown is missing its padded footing")
+    for node in ("HPCanopy", "HPCushion_-1", "HPCushion_1"):
         require("mesh" in acc_nodes.get(node, {}), f"{node} is missing its contact geometry")
+        primitives = accessories["meshes"][acc_nodes[node]["mesh"]]["primitives"]
+        require(all("TEXCOORD_0" in primitive["attributes"] for primitive in primitives),
+                f"{node} is missing its fabric texture coordinates")
+    require("HPScalpPad" not in acc_nodes, "The headphones need their continuous canopy")
     beanie = acc_nodes["CrestBeanie"]
     require("mesh" in beanie and beanie.get("extras", {}).get("sewnShell") is True,
             "The beanie needs a continuous shell and hem")

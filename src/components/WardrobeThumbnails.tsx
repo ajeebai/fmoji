@@ -15,7 +15,6 @@ const products = groups.flatMap(([category, items]) => items.flatMap((item) =>
 // Keep the catalog readable when several pieces share a colorable live material.
 const catalogColors: Record<string, Record<string, string>> = {
   'headwear-beanie': { AccBeanieMat: '#e3a52b', AccBeanieBinding: '#b8791e' },
-  'headwear-headphones': { AccHeadPrimary: '#594764' },
   'headwear-crown': { AccHeadPrimary: '#d2973c' },
   'headwear-halo': { AccHeadPrimary: '#ecc66f' },
   'eyewear-round': { AccPrimaryMat: '#313851' },

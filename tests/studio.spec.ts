@@ -430,6 +430,33 @@ test('crafted accessories layer and the knit binding can be recolored', async ({
     headwear: 'beanie', beanieTrimColor: '#65729c' })
 })
 
+test('Studio Cans equip with woven cushions and remain compatible with Aviator', async ({ page }) => {
+  await instrumentScene(page)
+  await page.goto('/')
+  await waitForModel(page)
+  const pick = (name: string) => page.getByRole('button', { name, exact: true })
+  await pick('Headwear').click()
+  await pick('Studio Cans').click()
+  await pick('Eyewear').click()
+  await pick('Aviator').click()
+  await page.waitForFunction(() => {
+    const { scene } = window.studioTest
+    const headphones = scene.getObjectByName('Acc_Headphones')
+    if (!headphones?.visible || !scene.getObjectByName('Acc_Pilot')?.visible) return false
+    return ['HPCanopy', 'HPCushion_-1', 'HPCushion_1'].every((name) => {
+      let woven = false
+      headphones.getObjectByName(name)?.traverseVisible((object) => {
+        const mesh = object as Mesh<import('three').BufferGeometry, import('three').MeshPhysicalMaterial>
+        const material = mesh.material
+        if (material?.name === 'AccHeadphoneTextile' && material.map && material.bumpMap && mesh.geometry.attributes.uv) {
+          woven = true
+        }
+      })
+      return woven
+    })
+  })
+})
+
 test('speech follows audio time, including closures, lip contact, seeking and stop', async ({ page }) => {
   await instrumentScene(page)
   await page.goto('/')
