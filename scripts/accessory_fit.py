@@ -10,6 +10,7 @@ FIT_POSES = {
     "Sneer left": {"noseSneerLeft": 1.0, "browDownLeft": 1.0},
     "Sneer right": {"noseSneerRight": 1.0, "browDownRight": 1.0},
     "Brows up": {"browOuterUpLeft": 1.0, "browOuterUpRight": 1.0, "eyeWideLeft": 1.0, "eyeWideRight": 1.0},
+    "Mid blink": {"eyeBlinkLeft": 0.5, "eyeBlinkRight": 0.5, "eyeBlinkLeftCurve": 1.0, "eyeBlinkRightCurve": 1.0},
     "Speech": {"jawOpen": 0.66, "mouthFunnel": 0.55, "mouthPucker": 0.25},
 }
 

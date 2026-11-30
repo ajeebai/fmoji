@@ -75,7 +75,9 @@ def fit_block(center, surfaces, columns, rows, style, crown_span):
                 neighbors = [j * columns + (i - 1) % columns, j * columns + (i + 1) % columns]
                 if j > 0:
                     neighbors.append(k - columns)
-                if j + 1 < rows:
+                # Let the hem follow the scalp without pulling it up toward
+                # the softer crown volume during the smoothing pass.
+                if 0 < j < rows - 1:
                     neighbors.append(k + columns)
                 local = sum(radii[x] for x in neighbors) / len(neighbors)
                 next_radius[k] = max(skin[k] + 0.015, radii[k] * 0.40 + local * 0.60)

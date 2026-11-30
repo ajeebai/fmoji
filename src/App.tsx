@@ -33,7 +33,6 @@ import { buildBackdropCss } from './utils/color'
 import { triggerDownload } from './utils/exportStudio'
 import { type LookSnapshot, NEUTRAL_HEAD, readStudio, watchNamedLooks, writeCurrentLook, writeNamedLook } from './utils/savedLooks'
 import { useFaceTracker } from './hooks/useFaceTracker'
-import { useServiceBell } from './hooks/useServiceBell'
 import { MemojiScene } from './components/MemojiScene'
 import type { SpeechDrive } from './speech/visemes'
 import { CategoryId, CustomizerPanel } from './components/CustomizerPanel'
@@ -79,7 +78,6 @@ export default function App() {
   const toastTimer = useRef<number | null>(null)
   const tracker = useFaceTracker()
   const speechRef = useRef<SpeechDrive | null>(null)
-  const bell = useServiceBell(config.serviceBell)
 
   const [wardrobeThumbnails, setWardrobeThumbnails] = useState<Record<string, string>>({})
   const storeWardrobeThumbnail = useCallback((key: string, image: string) => {
@@ -141,14 +139,7 @@ export default function App() {
     }
   }, [])
 
-  const handleRingBell = () => {
-    speechRef.current?.stop()
-    if (tracker.isActive || tracker.isLoading) tracker.stop()
-    bell.ring()
-  }
-
   const handleBlowBubble = () => {
-    bell.stop()
     if (tracker.isActive || tracker.isLoading) tracker.stop()
     setActivePresetId('custom')
     setPresetTriggerCount((count) => count + 1)
@@ -324,10 +315,9 @@ export default function App() {
       tracker.stop()
     } else {
       speechRef.current?.stop()
-      bell.stop()
       tracker.start()
     }
-  }, [tracker, bell.stop])
+  }, [tracker])
 
   const handleSelectCameraView = useCallback((view: CameraAnglePreset) => {
     setCameraView(view)
@@ -417,8 +407,6 @@ export default function App() {
           cameraViewTrigger={cameraViewTrigger}
           isLive={tracker.status === 'tracking'}
           speechRef={speechRef}
-          bellPerformanceRef={bell.performanceRef}
-          onRingBell={bell.ready && !igPreview ? handleRingBell : undefined}
           liveShapesRef={tracker.liveShapesRef}
           liveHeadRef={tracker.liveHeadRef}
           selectedTattooId={selectedTattooId}
@@ -763,11 +751,8 @@ export default function App() {
         onUndoTattoo={handleUndoTattoo}
         canUndoTattoo={tattooHistory.length > 0}
         speechRef={speechRef}
-        onRingBell={bell.ready ? handleRingBell : undefined}
-        bellError={bell.error}
         onPuff={handleBlowBubble}
         onSpeechAudition={() => {
-          bell.stop()
           if (tracker.isActive || tracker.isLoading) tracker.stop()
         }}
         drawerRef={drawerRef}

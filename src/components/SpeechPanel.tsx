@@ -1,4 +1,6 @@
 import { sampleConversationEyes } from '../speech/conversationEyes'
+import { sampleGreetingEyes, sampleGreetingMouth, sampleGreetingPresence } from '../speech/greetingPerformance'
+import greetingTiming from '../speech/greeting.json'
 import { useEffect, useRef, useState } from 'react'
 import type { MutableRefObject } from 'react'
 import { Pause, Play, Square } from 'lucide-react'
@@ -14,17 +16,23 @@ export function SpeechPanel({ driveRef, onAudition }: {
   onAudition: () => void
 }) {
   const audioRef = useRef<HTMLAudioElement>(null)
+  const greetingAudio = useRef<HTMLAudioElement | null>(null)
   const poseRef = useRef(makeMouthPose())
   const gazeRef = useRef({ x: 0, y: 0, blink: 0, brow: 0.03 })
+  const presenceRef = useRef({ weight: 0, listening: 0, pitch: 0, yaw: 0, roll: 0 })
   const [samples, setSamples] = useState<SpeechSample[]>([])
   const [selected, setSelected] = useState('')
-  const [mode, setMode] = useState<'audio' | Viseme | null>(null)
+  const [mode, setMode] = useState<'audio' | 'greeting' | Viseme | null>(null)
   const [playing, setPlaying] = useState(false)
   const [time, setTime] = useState(0)
   const [canScrub, setCanScrub] = useState(false)
   const [amount, setAmount] = useState(1)
+  const [muted, setMuted] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const sample = samples.find(({ id }) => id === selected) ?? samples[0]
+  const greeting = samples.find(({ id }) => id === greetingTiming.sample)
+  const reviewing = mode === 'greeting'
+  const duration = reviewing && greeting ? greeting.duration + greetingTiming.lead + greetingTiming.tail : sample?.duration ?? 0
 
   useEffect(() => {
     const abort = new AbortController()
@@ -38,10 +46,22 @@ export function SpeechPanel({ driveRef, onAudition }: {
 
   useEffect(() => {
     const audio = audioRef.current
-    return () => { audio?.pause() }
+    return () => {
+      audio?.pause()
+      clearGreeting()
+    }
   }, [])
 
+  function clearGreeting() {
+    const audio = greetingAudio.current
+    if (!audio) return
+    greetingAudio.current = null
+    audio.onended = audio.ontimeupdate = null
+    audio.pause()
+  }
+
   const stop = () => {
+    clearGreeting()
     const audio = audioRef.current
     if (audio) {
       audio.pause()
@@ -57,6 +77,10 @@ export function SpeechPanel({ driveRef, onAudition }: {
       read: () => {
         if (!mode) return null
         const pose = poseRef.current
+        if (mode === 'greeting') {
+          const audio = greetingAudio.current
+          return audio && greeting ? sampleGreetingMouth(audio.currentTime, greeting, amount, pose) : null
+        }
         if (mode === 'audio') {
           const audio = audioRef.current
           return audio && sample ? sampleSpeech(sample, audio.currentTime, pose, amount) : null
@@ -69,11 +93,20 @@ export function SpeechPanel({ driveRef, onAudition }: {
       },
       eyes: () => {
         if (!mode) return null
+        if (mode === 'greeting') {
+          const audio = greetingAudio.current
+          return audio && greeting ? sampleGreetingEyes(audio.currentTime, greeting.duration, gazeRef.current) : null
+        }
         const audio = audioRef.current
         if (mode === 'audio' && sample && audio) {
           return sampleConversationEyes(audio.currentTime, sample.duration, gazeRef.current)
         }
         return { x: 0, y: 0, blink: 0, brow: 0.03 }
+      },
+      presence: () => {
+        const audio = greetingAudio.current
+        return mode === 'greeting' && audio && greeting
+          ? sampleGreetingPresence(audio.currentTime, greeting.duration, presenceRef.current) : null
       },
       stop,
     }
@@ -81,11 +114,12 @@ export function SpeechPanel({ driveRef, onAudition }: {
     return () => {
       if (driveRef.current === drive) driveRef.current = null
     }
-  }, [mode, sample, amount, driveRef])
+  }, [mode, sample, greeting, amount, driveRef])
 
   const turnPlayback = async () => {
     const audio = audioRef.current
     if (!audio || !sample) return
+    if (reviewing) stop()
     if (!audio.paused) {
       audio.pause()
       return
@@ -101,8 +135,44 @@ export function SpeechPanel({ driveRef, onAudition }: {
     }
   }
 
+  const playGreeting = () => {
+    if (!greeting) return
+    if (reviewing) {
+      stop()
+      return
+    }
+    onAudition()
+    stop()
+    setError(null)
+    const audio = new Audio('/speech/greeting-performance.wav')
+    greetingAudio.current = audio
+    audio.muted = muted
+    audio.ontimeupdate = () => setTime(audio.currentTime)
+    audio.onended = stop
+    setMode('greeting')
+    audio.play().catch(() => {
+      if (greetingAudio.current !== audio) return
+      stop()
+      setError('Could not play the greeting. Try again.')
+    })
+  }
+
   return (
     <div className="space-y-2">
+      <div className="flex flex-wrap items-center gap-2">
+        <button type="button" onClick={playGreeting} disabled={!greeting}
+          className={`${buttonStyle} bg-[#342751] text-white disabled:opacity-40`}>
+          {reviewing ? <Square className="h-3 w-3" aria-hidden="true" /> : <Play className="h-3 w-3" aria-hidden="true" />}
+          {reviewing ? 'Stop greeting' : 'Play greeting'}
+        </button>
+        <button type="button" aria-pressed={muted} onClick={() => {
+          const audio = greetingAudio.current
+          if (audio) audio.muted = !muted
+          setMuted(!muted)
+        }} className={`${buttonStyle} bg-[#F2F2F7] text-[#3A3A3C]`}>
+          Mute audio
+        </button>
+      </div>
       <div className="flex flex-wrap items-center gap-2">
         <button
           type="button"
@@ -144,16 +214,16 @@ export function SpeechPanel({ driveRef, onAudition }: {
             type="range"
             aria-label="Speech position"
             min={0}
-            max={sample.duration}
+            max={duration}
             step={0.01}
-            value={Math.min(time, sample.duration)}
-            disabled={!canScrub}
+            value={Math.min(time, duration)}
+            disabled={!reviewing && !canScrub}
             onChange={(event) => {
-              const audio = audioRef.current
+              const audio = reviewing ? greetingAudio.current : audioRef.current
               if (!audio || audio.readyState === 0) return
               const next = Number(event.target.value)
               onAudition()
-              setMode('audio')
+              if (!reviewing) setMode('audio')
               audio.currentTime = next
               setTime(next)
             }}
@@ -169,6 +239,7 @@ export function SpeechPanel({ driveRef, onAudition }: {
             aria-pressed={mode === shape}
             onClick={() => {
               onAudition()
+              clearGreeting()
               audioRef.current?.pause()
               setMode(mode === shape ? null : shape)
             }}
@@ -180,6 +251,7 @@ export function SpeechPanel({ driveRef, onAudition }: {
       <audio
         ref={audioRef}
         src={sample?.audio}
+        muted={muted}
         preload="auto"
         onLoadedMetadata={() => setCanScrub(true)}
         onPlay={() => setPlaying(true)}

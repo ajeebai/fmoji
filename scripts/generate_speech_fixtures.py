@@ -3,9 +3,7 @@ import argparse
 import ctypes as c
 from ctypes.util import find_library
 import json
-import math
 from pathlib import Path
-import struct
 import wave
 
 
@@ -40,23 +38,18 @@ class Event(c.Structure):
 Callback = c.CFUNCTYPE(c.c_int, c.POINTER(c.c_short), c.c_int, c.POINTER(Event))
 
 
-def generate_service_bell(output):
-    settings_path = Path(__file__).resolve().parents[1] / "src" / "speech" / "serviceBell.json"
+def generate_greeting(output):
+    settings_path = Path(__file__).resolve().parents[1] / "src" / "speech" / "greeting.json"
     settings = json.loads(settings_path.read_text())
-    with wave.open(str(output / (settings["sample"] + ".wav")), "rb") as reply:
-        params = reply.getparams()
-        rate = reply.getframerate()
-        voice = reply.readframes(reply.getnframes())
-    chime = bytearray()
-    for i in range(round(rate * settings["lead"])):
-        t = i / rate
-        envelope = min(1, t / 0.002) * min(1, (settings["lead"] - t) / 0.032)
-        tone = sum(level * math.sin(math.tau * pitch * t) * math.exp(-decay * t)
-                   for level, pitch, decay in ((0.24, 1480, 12), (0.15, 2360, 18), (0.052, 3211, 41)))
-        chime.extend(struct.pack("<h", round(32767 * envelope * tone)))
-    with wave.open(str(output / "service-bell.wav"), "wb") as wav:
+    with wave.open(str(output / (settings["sample"] + ".wav")), "rb") as speech:
+        params = speech.getparams()
+        voice = speech.readframes(speech.getnframes())
+    frame_bytes = params.sampwidth * params.nchannels
+    lead = b"\0" * (round(params.framerate * settings["lead"]) * frame_bytes)
+    tail = b"\0" * (round(params.framerate * settings["tail"]) * frame_bytes)
+    with wave.open(str(output / "greeting-performance.wav"), "wb") as wav:
         wav.setparams(params)
-        wav.writeframes(chime + voice)
+        wav.writeframes(lead + voice + tail)
 
 
 def generate(library, data, output):
@@ -114,7 +107,7 @@ def generate(library, data, output):
         })
 
     (output / "samples.json").write_text(json.dumps(output_assets, indent=2, ensure_ascii=False) + "\n")
-    generate_service_bell(output)
+    generate_greeting(output)
     engine.espeak_Terminate()
 
 

@@ -24,15 +24,13 @@ import {
 import { createTattooAtlas } from '../utils/faceArtCanvas'
 import { createTattooUniforms, tattooShaderColor, tattooShaderUniforms } from '../utils/surfaceTattoos'
 import { useSurfaceTattoos } from '../hooks/useSurfaceTattoos'
-import { isSpeechChannel } from '../speech/visemes'
-import serviceBellTiming from '../speech/serviceBell.json'
+import { isSpeechChannel, REST_SEAL } from '../speech/visemes'
 import type { SpeechDrive } from '../speech/visemes'
 import { AnimeFxProps } from './AnimeFxProps'
-import { BubbleGum } from './StudioProps'
-import type { BellPerformance } from '../hooks/useServiceBell'
+import { BubbleGum } from './BubbleGum'
 
-const HEAD_MODEL_URL = '/models/fetumoji_head.glb?v=22'
-export const ACCESSORIES_MODEL_URL = '/models/fetumoji_accessories.glb?v=35'
+const HEAD_MODEL_URL = '/models/fetumoji_head.glb?v=23'
+export const ACCESSORIES_MODEL_URL = '/models/fetumoji_accessories.glb?v=36'
 
 interface FetumojiModelProps {
   config: MemojiConfig
@@ -43,7 +41,6 @@ interface FetumojiModelProps {
   presetTriggerCount: number
   isLive: boolean
   speechRef: React.MutableRefObject<SpeechDrive | null>
-  bellPerformanceRef: React.MutableRefObject<BellPerformance | null>
   liveShapesRef: React.MutableRefObject<BlendshapeMap>
   liveHeadRef: React.MutableRefObject<HeadTransform>
   selectedTattooId: string | null
@@ -116,7 +113,6 @@ export function FetumojiModel({
   presetTriggerCount,
   isLive,
   speechRef,
-  bellPerformanceRef,
   liveShapesRef,
   liveHeadRef,
   selectedTattooId,
@@ -134,6 +130,7 @@ export function FetumojiModel({
   const headGroupRef = useRef<THREE.Group>(null)
   const gumInflation = useRef(0)
   const keyMotion = useRef({ equipped: false, speaking: false, trigger: -1, angle: 0, goal: 0 })
+  const trumpetPreview = useRef({ equipped: false, elapsed: 0 })
   const blinkTimerRef = useRef(3.2)
   const blinkAmountRef = useRef(0)
 
@@ -360,7 +357,7 @@ export function FetumojiModel({
                 ${tattooShaderColor}
 
                 // Eyelid crease depth around sockets and closed eyelids.
-                float lashDim = 1.0 - vLookDev.b * (0.14 + uLashCreaseBoost * 0.36);
+                float lashDim = 1.0 - vLookDev.b * (0.085 + uLashCreaseBoost * 0.30);
                 diffuseColor.rgb *= vec3( lashDim, lashDim * 0.96, lashDim * 0.98 );`
               )
               .replace(
@@ -391,23 +388,23 @@ export function FetumojiModel({
         }
       } else if (orig.name === 'BlackAnimojiEye') {
         phys.vertexColors = false
-        phys.color.set('#010103')
-        phys.roughness = 0.035
+        phys.color.set('#08090f')
+        phys.roughness = 0.073
         phys.metalness = 0.02
         phys.ior = 1.54
         phys.clearcoat = 1.0
-        phys.clearcoatRoughness = 0.025
-        phys.envMapIntensity = 0.72
+        phys.clearcoatRoughness = 0.050
+        phys.envMapIntensity = 0.85
         phys.customProgramCacheKey = () => 'fetumoji-eye-studio'
         phys.onBeforeCompile = (shader) => {
-          // The small catchlights are brighter than the broad fill cards.
+          // Retain a little of the studio fill so the lacquer has a readable edge.
           shader.fragmentShader = shader.fragmentShader.replace(
             '#include <lights_fragment_maps>',
             `#include <lights_fragment_maps>
-            radiance *= smoothstep( 2.0, 4.5, max( radiance.r, max( radiance.g, radiance.b ) ) );
+            radiance *= mix( 0.05, 1.0, smoothstep( 2.4, 4.8, max( radiance.r, max( radiance.g, radiance.b ) ) ) );
             #ifdef USE_CLEARCOAT
-              clearcoatRadiance *= smoothstep( 2.0, 4.5, max( clearcoatRadiance.r,
-                max( clearcoatRadiance.g, clearcoatRadiance.b ) ) );
+              clearcoatRadiance *= mix( 0.035, 1.0, smoothstep( 2.4, 4.8, max( clearcoatRadiance.r,
+                max( clearcoatRadiance.g, clearcoatRadiance.b ) ) ) );
             #endif`
           )
         }
@@ -429,20 +426,20 @@ export function FetumojiModel({
         phys.envMapIntensity = 0.0
         phys.side = THREE.DoubleSide
       } else if (orig.name === 'TongueMat') {
-        phys.color.set('#f5597b')
-        phys.roughness = 0.29
-        phys.clearcoat = 0.46
+        phys.color.set('#df5a73')
+        phys.roughness = 0.34
+        phys.clearcoat = 0.34
         phys.clearcoatRoughness = 0.19
         phys.sheen = 0.4
         phys.sheenColor = new THREE.Color('#ffacc0')
         phys.bumpMap = tongueBump
         phys.bumpScale = 0.0034
       } else if (orig.name === 'TeethMat') {
-        phys.color.set('#fcfaf7')
-        phys.roughness = 0.20
-        phys.clearcoat = 0.45
-        phys.clearcoatRoughness = 0.13
-        phys.envMapIntensity = 0.92
+        phys.color.set('#f7f2eb')
+        phys.roughness = 0.30
+        phys.clearcoat = 0.26
+        phys.clearcoatRoughness = 0.20
+        phys.envMapIntensity = 0.75
       } else if (orig.name === 'GumMat') {
         phys.color.set('#9e2b44')
         phys.roughness = 0.26
@@ -744,6 +741,7 @@ export function FetumojiModel({
     return {
       groups, pendulums, materials, morphMeshes, skinAnchors, softCrowns,
       windKey: accScene.getObjectByName('WindUpKeyPivot'),
+      trumpet: accScene.getObjectByName('EarTrumpetPivot'),
       rotation: new THREE.Quaternion(), offset: new THREE.Vector3(),
     }
   }, [accScene, accTextures])
@@ -762,10 +760,11 @@ export function FetumojiModel({
         skin.clearcoat = 0.06
         skin.sheen = 0.72
       } else if (config.skinFinish === 'porcelain') {
-        skin.roughness = 0.36
+        skin.roughness = 0.43
         skin.metalness = 0.02
-        skin.clearcoat = 0.28
-        skin.sheen = 0.52
+        skin.clearcoat = 0.19
+        skin.clearcoatRoughness = 0.30
+        skin.sheen = 0.47
       } else if (config.skinFinish === 'glossy') {
         skin.roughness = 0.16
         skin.metalness = 0.06
@@ -792,6 +791,7 @@ export function FetumojiModel({
       Acc_BrowBar: config.browBar,
       Acc_Headphones: config.earbuds,
       Acc_WindUpKey: config.headwear === 'windUpKey',
+      Acc_EarTrumpet: config.earTrumpet,
       Acc_Crown: config.headwear === 'crown',
       Acc_Beanie: config.headwear === 'beanie',
       Acc_Halo: config.headwear === 'halo',
@@ -925,6 +925,7 @@ export function FetumojiModel({
     config.earrings,
     config.earbuds,
     config.earbudColor,
+    config.earTrumpet,
     headRefs,
     accRefs,
     accTextures,
@@ -945,15 +946,27 @@ export function FetumojiModel({
     const targetBlush = THREE.MathUtils.smoothstep(cheekExpression, 0.3, 0.73)
     dollBlush.value = THREE.MathUtils.damp(dollBlush.value, targetBlush, 9, dt)
 
-    const bell = bellPerformanceRef.current
-    const bellTime = bell?.time() ?? 1
-    const attention = bell ? THREE.MathUtils.smoothstep(bellTime, 0.015, 0.19) *
-      (1 - THREE.MathUtils.smoothstep(bellTime, serviceBellTiming.lead - 0.22, serviceBellTiming.lead + 0.02)) : 0
-    const speechDrive = bell?.drive ?? speechRef.current
+    const speechDrive = speechRef.current
     const speech = speechDrive?.read() ?? null
     const speechEyes = speech ? speechDrive?.eyes() : null
-    gumInflation.current = bell || speech || (activeShapes.jawOpen ?? 0) > 0.24
+    const presence = speechDrive?.presence?.()
+    const speechMix = presence?.weight ?? 1
+    gumInflation.current = speech || (activeShapes.jawOpen ?? 0) > 0.24
       ? 0 : THREE.MathUtils.smoothstep(activeShapes.cheekPuff ?? 0, 0.36, 0.92)
+    const mouthMotion = Math.max(activeShapes.jawOpen ?? 0, activeShapes.tongueOut ?? 0,
+      activeShapes.mouthPucker ?? 0, activeShapes.mouthFunnel ?? 0, smile * 0.82,
+      activeShapes.mouthStretchLeft ?? 0, activeShapes.mouthStretchRight ?? 0)
+    const restingSeal = REST_SEAL * (1 - THREE.MathUtils.smoothstep(mouthMotion, 0.03, 0.25))
+
+    const trumpet = trumpetPreview.current
+    if (config.earTrumpet && accRefs.trumpet) {
+      trumpet.elapsed = trumpet.equipped ? trumpet.elapsed + Math.min(0.16, delta) : 0
+      const preview = THREE.MathUtils.smoothstep(trumpet.elapsed, 0.07, 0.44) *
+        (1 - THREE.MathUtils.smoothstep(trumpet.elapsed, 0.76, 1.31))
+      const opening = presence?.listening ?? preview
+      accRefs.trumpet.rotation.z = THREE.MathUtils.damp(accRefs.trumpet.rotation.z, opening * 0.91, 9, dt)
+    }
+    trumpet.equipped = config.earTrumpet
 
     const key = keyMotion.current
     const equipped = config.headwear === 'windUpKey'
@@ -1008,24 +1021,23 @@ export function FetumojiModel({
       const dict = mesh.morphTargetDictionary
       const inf = mesh.morphTargetInfluences
       for (const [name, idx] of Object.entries(dict)) {
+        if (name === 'eyeBlinkLeftCurve' || name === 'eyeBlinkRightCurve') continue
         let target = activeShapes[name] ?? 0
         const isBlink = name === 'eyeBlinkLeft' || name === 'eyeBlinkRight'
         if (speechEyes && name.startsWith('eye')) {
-          target = isBlink ? speechEyes.blink : 0
+          target = THREE.MathUtils.lerp(target, isBlink ? speechEyes.blink : 0, speechMix)
         } else if (!isLive && isBlink) {
           target = Math.max(target, blinkAmountRef.current)
         }
         if (speechEyes && name.startsWith('brow')) {
-          target = name === 'browInnerUp' ? speechEyes.brow : 0
+          target = THREE.MathUtils.lerp(target, name === 'browInnerUp' ? speechEyes.brow : 0, speechMix)
         }
-        if (speech && (name.startsWith('mouth') || name.startsWith('jaw') || name === 'tongueOut' || name === 'cheekPuff')) {
-          target = isSpeechChannel(name) ? speech[name] : 0
+        if (name === 'speechSeal') {
+          target = Math.max(target, restingSeal, config.bubbleGum ? gumInflation.current * 0.78 : 0)
         }
-        if (config.bubbleGum && !speech && name === 'speechSeal') {
-          target = Math.max(target, gumInflation.current * 0.78)
-        }
-        if (bell && !speech && (name === 'cheekPuff' || name === 'mouthPucker')) {
-          target *= 1 - THREE.MathUtils.smoothstep(bellTime, 0.05, 0.34)
+        if (speech && (isSpeechChannel(name) || name.startsWith('mouth') || name.startsWith('jaw') ||
+          name === 'tongueOut' || name === 'cheekPuff')) {
+          target = THREE.MathUtils.lerp(target, isSpeechChannel(name) ? speech[name] : 0, speechMix)
         }
         if (name === 'jawOpen' && !speech) {
           const tOut = activeShapes['tongueOut'] ?? 0
@@ -1041,7 +1053,7 @@ export function FetumojiModel({
           if (speech && isSpeechChannel(name)) {
             // The audio clock already interpolates the mouth. A second spring
             // would delay brief consonant closures.
-            springs[name].val = speech[name]
+            springs[name].val = target
             springs[name].vel = 0
           } else if (speechEyes && isBlink) {
             const blink = springs[name]
@@ -1052,6 +1064,13 @@ export function FetumojiModel({
           }
         }
         inf[idx] = THREE.MathUtils.clamp(springs[name].val, 0, 1.06)
+      }
+      for (const blink of ['eyeBlinkLeft', 'eyeBlinkRight'] as const) {
+        const index = dict[`${blink}Curve`]
+        if (index !== undefined) {
+          const w = THREE.MathUtils.clamp(springs[blink]?.val ?? 0, 0, 1)
+          inf[index] = 4 * w * (1 - w)
+        }
       }
     }
     for (const { mesh, weights } of accRefs.morphMeshes) {
@@ -1095,10 +1114,11 @@ export function FetumojiModel({
 
       const hStiff = isLive ? 180 : 145
       const hDamp = isLive ? 24 : 17.5
-      const pitch = THREE.MathUtils.lerp(targetPitch, 0.23, attention) + (speech?.jawOpen ?? 0) * 0.046
+      const pitch = THREE.MathUtils.lerp(targetPitch, presence?.pitch ?? targetPitch, speechMix) +
+        (speech?.jawOpen ?? 0) * 0.039 * speechMix
       const rx = stepSpring(pitchSpring.current, pitch, hStiff, hDamp, dt)
-      const ry = stepSpring(yawSpring.current, THREE.MathUtils.lerp(targetYaw, 0.18, attention), hStiff, hDamp, dt)
-      const rz = stepSpring(rollSpring.current, targetRoll, hStiff, hDamp, dt)
+      const ry = stepSpring(yawSpring.current, THREE.MathUtils.lerp(targetYaw, presence?.yaw ?? targetYaw, speechMix), hStiff, hDamp, dt)
+      const rz = stepSpring(rollSpring.current, THREE.MathUtils.lerp(targetRoll, presence?.roll ?? targetRoll, speechMix), hStiff, hDamp, dt)
       headGroupRef.current.rotation.set(rx, ry, rz)
 
       const dvx = (rx - prevHeadRotRef.current.x) / Math.max(0.004, dt)
@@ -1139,15 +1159,16 @@ export function FetumojiModel({
       headGroupRef.current.scale.set(sxz, sy, sxz)
     }
 
-    const gazeX = THREE.MathUtils.lerp(speechEyes?.x ??
-      (isLive ? liveHeadRef.current.gazeX : THREE.MathUtils.clamp(manualHead.gazeX, -1, 1)), 0.62, attention)
-    const gazeY = THREE.MathUtils.lerp(speechEyes?.y ??
-      (isLive ? liveHeadRef.current.gazeY : THREE.MathUtils.clamp(manualHead.gazeY, -1, 1)), -0.88, attention)
+    const manualGaze = isLive ? liveHeadRef.current : manualHead
+    const restX = THREE.MathUtils.clamp(manualGaze.gazeX, -1, 1)
+    const restY = THREE.MathUtils.clamp(manualGaze.gazeY, -1, 1)
+    const gazeX = THREE.MathUtils.lerp(restX, speechEyes?.x ?? restX, speechMix)
+    const gazeY = THREE.MathUtils.lerp(restY, speechEyes?.y ?? restY, speechMix)
 
     for (const eye of [headRefs.eyeLeft, headRefs.eyeRight]) {
       if (eye) {
         const eObj = eye as THREE.Object3D
-        const response = Math.min(1, attention > 0 ? delta * 17 : dt * 14)
+        const response = Math.min(1, presence ? delta * 19 : dt * 14)
         eObj.rotation.y = THREE.MathUtils.lerp(eObj.rotation.y, gazeX * 0.28, response)
         eObj.rotation.x = THREE.MathUtils.lerp(eObj.rotation.x, -gazeY * 0.22, response)
       }
@@ -1155,7 +1176,7 @@ export function FetumojiModel({
   })
 
   return (
-    <group ref={headGroupRef} position={[0, 0, 0]}>
+    <group ref={headGroupRef} name="FetumojiRig">
       <primitive
         object={headScene}
         {...tattooHandlers}
@@ -1169,7 +1190,7 @@ export function FetumojiModel({
       />
       <primitive object={accScene} />
       {config.bubbleGum && headRefs.skin && (
-        <BubbleGum skin={headRefs.skin} inflation={gumInflation} bellPerformanceRef={bellPerformanceRef} captureRef={captureRef} />
+        <BubbleGum skin={headRefs.skin} inflation={gumInflation} captureRef={captureRef} />
       )}
       <AnimeFxProps
         fxType={fxType}

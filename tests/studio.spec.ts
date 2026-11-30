@@ -10,7 +10,7 @@ declare global {
     testFace: boolean
     testCameraDenied: boolean
     capturedStill?: { morph: number; cameraX: number }
-    bellAudio?: HTMLMediaElement
+    greetingAudio?: HTMLMediaElement
   }
 }
 
@@ -482,24 +482,13 @@ test('Y2K Pods migrate to Jewelry and layer with hats, glasses and earrings', as
   ))
 })
 
-test('chrome hardware and the three interactive props work with saved looks and speech', async ({ page }) => {
+test('chrome hardware, the wind-up key and Accessories persist with saved looks', async ({ page }) => {
   await instrumentScene(page)
   await page.addInitScript(() => {
     if (!localStorage.getItem('fetumoji.studio')) {
       localStorage.setItem('fetumoji.studio', JSON.stringify({
-        version: 1, current: { config: { earrings: 'studs', hardwareFinish: 'gold' } },
+        version: 1, current: { config: { earrings: 'studs', hardwareFinish: 'gold', serviceBell: true } },
       }))
-    }
-    const play = HTMLMediaElement.prototype.play
-    HTMLMediaElement.prototype.play = function () {
-      if (!this.src.endsWith('/speech/service-bell.wav')) return play.call(this)
-      return play.call(this).then(() => {
-        // Hold the chime beat as soon as playback starts. The actual audio
-        // clock can advance past it before a software WebGL frame completes.
-        this.pause()
-        this.currentTime = 0.40
-        window.bellAudio = this
-      })
     }
   })
   await page.goto('/')
@@ -526,33 +515,80 @@ test('chrome hardware and the three interactive props work with saved looks and 
   await page.waitForFunction(() => (window.studioTest.scene.getObjectByName('WindUpKeyPivot')?.rotation.z ?? 0) > 2.9)
 
   await chooseView(page, 'Front')
-  await pick('Props').click()
+  await pick('Accessories').click()
+  await expect(pick('Service Bell')).toHaveCount(0)
   await pick('Bubble Gum').click()
   await page.waitForFunction(() => {
     const gum = window.studioTest.scene.getObjectByName('BubbleGum')
     return gum?.visible && gum.scale.x > 0.16 && gum.position.z > 1.10
   })
-  await pick('Service Bell').click()
-  await expect(pick('Ring bell')).toBeEnabled()
-  await pick('Ring bell').click()
-  await expect.poll(() => page.evaluate(() => {
-    const { scene } = window.studioTest
-    return {
-      time: window.bellAudio?.currentTime.toFixed(2),
-      lookingDown: (scene.getObjectByName('EyeLeft')?.rotation.x ?? 0) > 0.10,
-      bubbleVisible: scene.getObjectByName('BubbleGum')?.visible,
-    }
-  }), { timeout: 20000 }).toEqual({ time: '0.40', lookingDown: true, bubbleVisible: false })
-  await page.evaluate(() => { window.bellAudio!.currentTime = 2.31 })
-  await page.waitForFunction(() => {
-    const mesh = window.studioTest.scene.getObjectByName('FetumojiHead_1') as Mesh
-    return mesh.morphTargetInfluences![mesh.morphTargetDictionary!.jawOpen] > 0.17
-  }, undefined, { timeout: 15000 })
+  await pick('Ear Trumpet').click()
+  await page.waitForFunction(() => window.studioTest.scene.getObjectByName('Acc_EarTrumpet')?.visible)
   await page.reload()
   await waitForModel(page)
-  await pick('Props').click()
+  await pick('Accessories').click()
   await expect(pick('Bubble Gum')).toHaveAttribute('aria-pressed', 'true')
-  await expect(pick('Service Bell')).toHaveAttribute('aria-pressed', 'true')
+  await expect(pick('Ear Trumpet')).toHaveAttribute('aria-pressed', 'true')
+  const current = await page.evaluate(() => JSON.parse(localStorage.getItem('fetumoji.studio')!).current.config)
+  expect(current).not.toHaveProperty('serviceBell')
+})
+
+test('the greeting leads with gaze, unfolds the trumpet while listening and settles after speech', async ({ page }) => {
+  await instrumentScene(page)
+  await page.addInitScript(() => {
+    localStorage.setItem('fetumoji.studio', JSON.stringify({
+      version: 1, current: { config: { earTrumpet: true } },
+    }))
+    const play = HTMLMediaElement.prototype.play
+    HTMLMediaElement.prototype.play = function () {
+      if (!this.src.endsWith('/speech/greeting-performance.wav')) return play.call(this)
+      return play.call(this).then(() => {
+        this.pause()
+        this.currentTime = 0.55
+        window.greetingAudio = this
+      })
+    }
+  })
+  await page.goto('/')
+  await waitForModel(page)
+  const pick = (name: string) => page.getByRole('button', { name, exact: true })
+  await pick('Speech').click()
+  await pick('Mute audio').click()
+  await pick('Play greeting').click()
+  const frame = () => page.evaluate(() => {
+    const { scene } = window.studioTest
+    const skin = scene.getObjectByName('FetumojiHead_1') as Mesh
+    const morph = (name: string) => skin.morphTargetInfluences![skin.morphTargetDictionary![name]]
+    return {
+      gaze: scene.getObjectByName('EyeLeft')!.rotation.y,
+      yaw: scene.getObjectByName('FetumojiRig')!.rotation.y,
+      trumpet: scene.getObjectByName('EarTrumpetPivot')!.rotation.z,
+      jaw: morph('jawOpen'),
+      seal: morph('speechSeal'),
+      curve: morph('eyeBlinkLeftCurve'),
+      muted: window.greetingAudio?.muted,
+    }
+  })
+  const seek = (time: number) => page.evaluate((t) => { window.greetingAudio!.currentTime = t }, time)
+  await expect.poll(async () => (await frame()).muted).toBe(true)
+  await expect.poll(async () => (await frame()).gaze).toBeGreaterThan(0.04)
+  await expect.poll(async () => Math.abs((await frame()).yaw)).toBeLessThan(0.04)
+  await seek(0.952)
+  await expect.poll(async () => (await frame()).curve).toBeGreaterThan(0.4)
+  await seek(1.30)
+  await expect.poll(async () => (await frame()).trumpet).toBeGreaterThan(0.72)
+  await seek(1.94)
+  await expect.poll(async () => (await frame()).jaw).toBeGreaterThan(0.055)
+  await pick('Mute audio').click()
+  await expect.poll(async () => (await frame()).muted).toBe(false)
+  await seek(2.30)
+  await expect.poll(async () => (await frame()).jaw).toBeGreaterThan(0.15)
+  await expect.poll(async () => (await frame()).trumpet).toBeLessThan(0.15)
+  await seek(4.94)
+  await expect.poll(async () => (await frame()).seal).toBeGreaterThan(0.73)
+  await expect.poll(async () => (await frame()).jaw).toBeLessThan(0.02)
+  await pick('Stop greeting').click()
+  await expect(pick('Play greeting')).toBeEnabled()
 })
 
 test('speech follows audio time, including closures, lip contact, seeking and stop', async ({ page }) => {
@@ -564,11 +600,11 @@ test('speech follows audio time, including closures, lip contact, seeking and st
   const speech = page.getByRole('slider', { name: 'Speech position', exact: true })
   await expect(speech).toBeEnabled()
 
-  const morph = (name: string, minimum: number, maximum = 1.06) => page.waitForFunction(([key, lo, hi]) => {
-    const mesh = window.studioTest.scene.getObjectByName('FetumojiHead_1') as Mesh
+  const morph = (name: string, minimum: number, maximum = 1.06, objectName = 'FetumojiHead_1') => page.waitForFunction(([key, lo, hi, object]) => {
+    const mesh = window.studioTest.scene.getObjectByName(object) as Mesh
     const weight = mesh.morphTargetInfluences![mesh.morphTargetDictionary![key]]
     return weight >= lo && weight <= hi
-  }, [name, minimum, maximum] as const)
+  }, [name, minimum, maximum, objectName] as const)
 
   await page.getByRole('button', { name: 'Sleepy', exact: true }).click()
   await morph('eyeSleepyLeft', 0.85)
@@ -602,6 +638,9 @@ test('speech follows audio time, including closures, lip contact, seeking and st
   await morph('eyeSleepyLeft', 0.85)
   await page.getByRole('button', { name: 'M / B / P', exact: true }).click()
   await morph('speechSeal', 0.99)
+  await page.getByRole('button', { name: 'TH', exact: true }).click()
+  await morph('speechTongue', 0.81, 0.84, 'Tongue')
+  await morph('jawOpen', 0.23, 0.25)
 
   await page.getByRole('button', { name: 'Play speech', exact: true }).click()
   await expect(page.getByRole('button', { name: 'Pause speech', exact: true })).toBeVisible()

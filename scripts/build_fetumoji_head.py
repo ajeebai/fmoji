@@ -858,8 +858,8 @@ for o in [teeth_lower_obj, gum_lower_obj]:
     o.data.update()
 
 for v in tongue_obj.data.vertices:
-    v.co.z += 0.022
-    v.co.y += 0.015
+    v.co.z += 0.012
+    v.co.y += 0.030
 tongue_obj.data.update()
 
 # Fuller glossy obsidian ellipsoid eyes filling the organic eye sockets cleanly corner-to-corner!
@@ -1433,6 +1433,19 @@ def add_smooth_eye_blink(name, side, mode="neutral"):
                     cand.y = min(cand.y, y_safe)
         sk.data[i].co = cand
 
+    if mode == "neutral":
+        # A linear lid blend cuts a chord through the eye. Bake the amount
+        # needed to follow the globe at mid-blink as an additive correction.
+        curve = head_obj.shape_key_add(name=name + "Curve", from_mix=False)
+        for i in moved_upper + moved_lower:
+            linear = basis_coords[i].lerp(sk.data[i].co, 0.5)
+            mid = basis_coords[i].lerp(sk.data[i].co, 0.43)
+            rel = mid - ec
+            radial = 1.0 - (rel.x / shell_r.x) ** 2 - (rel.z / shell_r.z) ** 2
+            if radial > 0.0 and rel.y < 0.0:
+                mid.y = min(mid.y, ec.y - shell_r.y * math.sqrt(radial))
+            curve.data[i].co = basis_coords[i] + mid - linear
+
     return sk
 
 add_smooth_eye_blink("eyeBlinkLeft", +1, mode="neutral")
@@ -1730,8 +1743,8 @@ for i, v in enumerate(tongue_obj.data.vertices):
     # The middle clears the lower teeth. The last part turns down over the lip.
     ext_z = 0.119 * math.sin(t_tip * math.pi * 0.88) + 0.053 * t_tip - 0.070 * (t_tip ** 2.4)
     ext_x = v.co.x * (0.20 * t_tip)
-    sk_tg_out.data[i].co = v.co + Vector((ext_x, ext_y, ext_z))
-    sk_tg_speech.data[i].co = v.co + Vector((0.0, -0.179 * t_tip, 0.077 * t_tip ** 1.7))
+    sk_tg_out.data[i].co = v.co + Vector((ext_x, ext_y - 0.015 * t_tip, ext_z + 0.010 * t_tip))
+    sk_tg_speech.data[i].co = v.co + Vector((0.0, -0.196 * t_tip, 0.087 * t_tip ** 1.7))
 
 # =========================================================
 # 12. SCULPT TAILORED, STUDIO-CRAFTED 3D ACCESSORIES DIRECTLY ON EXACT HEAD SURFACE!
@@ -2100,6 +2113,12 @@ key_seat, key_grip, key_origin = keepsakes["wind_up_key"](
 )
 key_parts = key_seat + key_grip
 key_group = join_to_group("Acc_WindUpKey", key_parts)
+
+trumpet_clip, trumpet_bell, trumpet_origin = keepsakes["ear_trumpet"](
+    ear_root_l, front_detail, contact["ear_mount"], make_acc_mat,
+    wardrobe["mesh_object"], create_tube, wardrobe["bead"],
+)
+trumpet_group = join_to_group("Acc_EarTrumpet", trumpet_clip + trumpet_bell)
 
 # --- ACCESSORY 5: SCULPTED ROYAL MINI CROWN (SEATED FLUSH BETWEEN TWIN CRESTS!) ---
 crown_parts = []
@@ -2775,7 +2794,19 @@ pods = fit["tree_for"](pod_parts, {})
 for name, states in hat_states.items():
     if any(pods.overlap(state) for state in states):
         raise RuntimeError(f"Y2K Pods intersect {name}")
-wearable_states = {**hat_states, "Y2K Pods": [pods]}
+clip_points, clip_faces = fit["face_geometry"](trumpet_clip, {})
+bell_points, bell_faces = fit["face_geometry"](trumpet_bell, {})
+trumpet_faces = clip_faces + [tuple(i + len(clip_points) for i in face) for face in bell_faces]
+trumpet_states = []
+for step in range(9):
+    spin = Matrix.Rotation(-0.91 * step / 8, 3, 'Y')
+    points = clip_points + [trumpet_origin + spin @ (p - trumpet_origin) for p in bell_points]
+    wearable = BVHTree.FromPolygons(points, trumpet_faces)
+    for name, states in {"head": contact_surfaces, "earbuds": [pods], **hat_states}.items():
+        if any(wearable.overlap(state) for state in states):
+            raise RuntimeError(f"Ear trumpet intersects {name} at step {step}")
+    trumpet_states.append(wearable)
+wearable_states = {**hat_states, "Y2K Pods": [pods], "Ear trumpet": trumpet_states}
 jewelry_parts = {
     "crest rings": cring_parts, "ear cuffs": ear_cuffs, "hoops": hoop_parts,
     "marble discs": disc_parts, "studs": stud_parts,
@@ -2917,13 +2948,17 @@ for obj, origin, poses in rigid_accessories:
 
 all_acc_objs = []
 swing_parents = {}
-key_pivot = bpy.data.objects.new("WindUpKeyPivot", None)
-bpy.context.scene.collection.objects.link(key_pivot)
-key_pivot.parent = key_group
-key_pivot.location = (key_origin - head_center) * scale
-all_acc_objs.append(key_pivot)
-for part in key_grip:
-    swing_parents[part] = key_pivot, key_origin
+for name, group, moving, origin in (
+    ("WindUpKeyPivot", key_group, key_grip, key_origin),
+    ("EarTrumpetPivot", trumpet_group, trumpet_bell, trumpet_origin),
+):
+    pivot = bpy.data.objects.new(name, None)
+    bpy.context.scene.collection.objects.link(pivot)
+    pivot.parent = group
+    pivot.location = (origin - head_center) * scale
+    all_acc_objs.append(pivot)
+    for part in moving:
+        swing_parents[part] = pivot, origin
 for swing in pendulums:
     group = swing["group"]
     suffix = "L" if swing["origin"].x > 0 else "R"

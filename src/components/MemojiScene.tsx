@@ -19,8 +19,6 @@ import {
 import { applyDieCutStickerOutline, cropProfilePicture } from '../utils/exportStudio'
 import type { SpeechDrive } from '../speech/visemes'
 import { ACCESSORIES_MODEL_URL, FetumojiModel } from './FetumojiModel'
-import { ServiceBell } from './StudioProps'
-import type { BellPerformance } from '../hooks/useServiceBell'
 import { WardrobeThumbnails } from './WardrobeThumbnails'
 
 interface MemojiSceneProps {
@@ -36,8 +34,6 @@ interface MemojiSceneProps {
   cameraViewTrigger: number
   isLive: boolean
   speechRef: React.MutableRefObject<SpeechDrive | null>
-  bellPerformanceRef: React.MutableRefObject<BellPerformance | null>
-  onRingBell?: () => void
   liveShapesRef: React.MutableRefObject<BlendshapeMap>
   liveHeadRef: React.MutableRefObject<HeadTransform>
   selectedTattooId: string | null
@@ -366,9 +362,9 @@ function StudioLights({
       {lighting === 'apple' && (
         <>
           <ambientLight intensity={0.28} />
-          <directionalLight position={[2.8, 3.6, 4.2]} intensity={1.82} color="#fffbf5" {...shadowProps} />
-          <directionalLight position={[-3.2, 1.2, 2.2]} intensity={0.62} color="#e6f0ff" />
-          <directionalLight position={[0.0, 2.4, -4.0]} intensity={1.15} color="#ffffff" />
+          <directionalLight position={[2.8, 3.6, 4.2]} intensity={1.66} color="#fffbf5" {...shadowProps} />
+          <directionalLight position={[-3.2, 1.2, 2.2]} intensity={0.56} color="#e6f0ff" />
+          <directionalLight position={[-1.35, 2.7, -4.0]} intensity={1.28} color="#eef5ff" />
         </>
       )}
 
@@ -397,8 +393,6 @@ export function MemojiScene({
   cameraViewTrigger,
   isLive,
   speechRef,
-  bellPerformanceRef,
-  onRingBell,
   liveShapesRef,
   liveHeadRef,
   selectedTattooId,
@@ -473,21 +467,21 @@ export function MemojiScene({
         <Environment resolution={256} frames={1} key={`${envBg}_${lighting}`}>
           <Lightformer
             form="circle"
-            intensity={15.0}
+            intensity={11.8}
             position={[-1.35, 1.35, 4.3]}
-            scale={0.62}
+            scale={[1.13, 0.84, 1]}
             color="#ffffff"
           />
           <Lightformer
             form="circle"
-            intensity={11.5}
+            intensity={7.0}
             position={[1.55, 1.85, 4.3]}
-            scale={0.44}
+            scale={0.40}
             color="#ffffff"
           />
           <Lightformer
             form="circle"
-            intensity={9.0}
+            intensity={4.6}
             position={[-0.45, -0.95, 4.4]}
             scale={0.22}
             color="#eef6ff"
@@ -535,7 +529,6 @@ export function MemojiScene({
           presetTriggerCount={presetTriggerCount}
           isLive={isLive}
           speechRef={speechRef}
-          bellPerformanceRef={bellPerformanceRef}
           liveShapesRef={liveShapesRef}
           liveHeadRef={liveHeadRef}
           selectedTattooId={selectedTattooId}
@@ -546,7 +539,6 @@ export function MemojiScene({
           onShuffle={onShuffle}
           captureRef={captureRef}
         />
-        {config.serviceBell && <ServiceBell performanceRef={bellPerformanceRef} onRing={onRingBell} captureRef={captureRef} />}
 
         {/* Buoyant floating studio shadow well below the chin (generous airy gap above floor!) */}
         <ContactShadows

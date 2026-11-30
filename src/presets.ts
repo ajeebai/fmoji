@@ -86,7 +86,7 @@ export const DEFAULT_CONFIG: MemojiConfig = {
   earbuds: false,
   earbudColor: EARBUDS.color,
   bubbleGum: false,
-  serviceBell: false,
+  earTrumpet: false,
   bgMode: 'studio',
   bgColor: '#f2f3f7',
   lighting: 'apple',

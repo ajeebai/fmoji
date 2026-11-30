@@ -86,7 +86,7 @@ export interface MemojiConfig {
   earbuds: boolean
   earbudColor: string
   bubbleGum: boolean
-  serviceBell: boolean
+  earTrumpet: boolean
   bgMode: BackdropMode
   bgColor: string
   lighting: LightingPreset

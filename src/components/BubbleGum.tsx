@@ -1,9 +1,7 @@
 import { useEffect, useMemo, useRef } from 'react'
 import type { MutableRefObject } from 'react'
 import { useFrame } from '@react-three/fiber'
-import { ContactShadows } from '@react-three/drei'
 import * as THREE from 'three'
-import type { BellPerformance } from '../hooks/useServiceBell'
 import type { SceneCaptureState } from '../types'
 
 const gumProfile = [
@@ -12,10 +10,9 @@ const gumProfile = [
   [0.49, 0.79], [0.22, 0.921], [0, 0.956],
 ].map(([r, z]) => new THREE.Vector2(r, z))
 
-export function BubbleGum({ skin, inflation, bellPerformanceRef, captureRef }: {
+export function BubbleGum({ skin, inflation, captureRef }: {
   skin: THREE.Mesh
   inflation: MutableRefObject<number>
-  bellPerformanceRef: MutableRefObject<BellPerformance | null>
   captureRef: MutableRefObject<SceneCaptureState>
 }) {
   const bubble = useRef<THREE.Mesh>(null)
@@ -57,7 +54,7 @@ export function BubbleGum({ skin, inflation, bellPerformanceRef, captureRef }: {
 
   useFrame(({ clock }, delta) => {
     if (!bubble.current || captureRef.current.freezePose) return
-    const target = bellPerformanceRef.current ? 0 : inflation.current
+    const target = inflation.current
     const fill = breath.current = THREE.MathUtils.damp(
       breath.current, target, target > breath.current ? 6 : 28, Math.min(0.12, delta),
     )
@@ -79,56 +76,5 @@ export function BubbleGum({ skin, inflation, bellPerformanceRef, captureRef }: {
         ior={1.38} iridescence={0.09} clearcoat={0.40} clearcoatRoughness={0.24}
         attenuationColor="#fa749b" attenuationDistance={0.52} envMapIntensity={0.82} />
     </mesh>
-  )
-}
-
-const bellProfile = [
-  [0.177, 0.031], [0.196, 0.029], [0.201, 0.038], [0.194, 0.052], [0.174, 0.062],
-  [0.163, 0.086], [0.151, 0.122], [0.131, 0.161], [0.104, 0.191], [0.072, 0.211], [0.030, 0.223],
-].map(([r, h]) => new THREE.Vector2(r, h))
-
-export function ServiceBell({ performanceRef, onRing, captureRef }: {
-  performanceRef: MutableRefObject<BellPerformance | null>
-  onRing?: () => void
-  captureRef: MutableRefObject<SceneCaptureState>
-}) {
-  const plunger = useRef<THREE.Group>(null)
-  useFrame(() => {
-    if (!plunger.current || captureRef.current.freezePose) return
-    const time = performanceRef.current?.time() ?? 1
-    plunger.current.position.y = 0.226 - 0.026 * Math.sin(Math.PI * THREE.MathUtils.clamp(time / 0.17, 0, 1))
-  })
-
-  return (
-    <group name="ServiceBell" position={[0.72, -1.02, 0.52]} scale={0.88} onClick={onRing ? (event) => {
-      if (event.delta > 5) return
-      event.stopPropagation()
-      onRing()
-    } : undefined}>
-      <mesh position={[0, 0.019, 0]} castShadow receiveShadow>
-        <cylinderGeometry args={[0.221, 0.237, 0.038, 64]} />
-        <meshPhysicalMaterial color="#49152c" roughness={0.32} clearcoat={0.55} />
-      </mesh>
-      <mesh position={[0, 0.034, 0]} rotation={[-Math.PI / 2, 0, 0]}>
-        <torusGeometry args={[0.216, 0.007, 10, 64]} />
-        <meshStandardMaterial color="#c28c51" metalness={0.91} roughness={0.23} />
-      </mesh>
-      <mesh castShadow>
-        <latheGeometry args={[bellProfile, 64]} />
-        <meshPhysicalMaterial color="#cfa76a" metalness={0.92} roughness={0.25} clearcoat={0.4} side={THREE.DoubleSide} />
-      </mesh>
-      <group ref={plunger} name="ServiceBellPlunger" position={[0, 0.226, 0]}>
-        <mesh>
-          <cylinderGeometry args={[0.018, 0.019, 0.053, 24]} />
-          <meshStandardMaterial color="#88623a" metalness={0.9} roughness={0.24} />
-        </mesh>
-        <mesh position={[0, 0.029, 0]} scale={[0.045, 0.021, 0.045]} castShadow>
-          <sphereGeometry args={[1, 32, 16]} />
-          <meshPhysicalMaterial color="#e2ba79" metalness={0.89} roughness={0.19} clearcoat={0.35} />
-        </mesh>
-      </group>
-      <ContactShadows position={[0, -0.005, 0]} opacity={0.36} scale={0.70} far={0.38} blur={2.1}
-        frames={1} resolution={64} />
-    </group>
   )
 }

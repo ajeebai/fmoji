@@ -26,7 +26,7 @@ import {
   TattooStamp,
   UniversalTattooKind,
 } from '../types'
-import { EARBUDS, EYEWEAR, FACE_DETAILS, HEADWEAR, JEWELRY } from '../wardrobeCatalog'
+import { EAR_TRUMPET, EARBUDS, EYEWEAR, FACE_DETAILS, HEADWEAR, JEWELRY } from '../wardrobeCatalog'
 import { SavedLooks } from './SavedLooks'
 import { SpeechPanel } from './SpeechPanel'
 import { StudioColorPicker } from './StudioColorPicker'
@@ -38,7 +38,7 @@ export type CategoryId =
   | 'eyewear'
   | 'headwear'
   | 'jewelry'
-  | 'props'
+  | 'accessories'
   | 'face'
   | 'speech'
 
@@ -67,8 +67,6 @@ interface CustomizerPanelProps {
   canUndoTattoo: boolean
   speechRef: React.MutableRefObject<SpeechDrive | null>
   onSpeechAudition: () => void
-  onRingBell?: () => void
-  bellError: string
   onPuff: () => void
   drawerRef?: RefObject<HTMLElement>
 }
@@ -78,7 +76,7 @@ const CATEGORIES: { id: CategoryId; label: string }[] = [
   { id: 'headwear', label: 'Headwear' },
   { id: 'eyewear', label: 'Eyewear' },
   { id: 'jewelry', label: 'Jewelry' },
-  { id: 'props', label: 'Props' },
+  { id: 'accessories', label: 'Accessories' },
   { id: 'tattoos', label: 'Tattoos' },
   ...(import.meta.env.DEV ? [{ id: 'face', label: 'Face' } as const] : []),
   { id: 'speech', label: 'Speech' },
@@ -218,8 +216,6 @@ export function CustomizerPanel({
   canUndoTattoo,
   speechRef,
   onSpeechAudition,
-  onRingBell,
-  bellError,
   onPuff,
   drawerRef,
 }: CustomizerPanelProps) {
@@ -640,7 +636,7 @@ export function CustomizerPanel({
               </div>
             )}
 
-            {activeCategory === 'props' && (
+            {activeCategory === 'accessories' && (
               <div className="space-y-2">
                 <div className={catalogGrid}>
                   <WardrobeTile label="Bubble Gum" icon="🫧" active={config.bubbleGum}
@@ -648,8 +644,9 @@ export function CustomizerPanel({
                       onChangeConfig({ bubbleGum: !config.bubbleGum })
                       if (!config.bubbleGum) onPuff()
                     }} />
-                  <WardrobeTile label="Service Bell" icon="🛎️" active={config.serviceBell}
-                    onClick={() => onChangeConfig({ serviceBell: !config.serviceBell })} />
+                  <WardrobeTile label={EAR_TRUMPET.label} icon={EAR_TRUMPET.icon}
+                    thumbnail={thumbnails[`accessory-${EAR_TRUMPET.id}`]} active={config.earTrumpet}
+                    onClick={() => onChangeConfig({ earTrumpet: !config.earTrumpet })} />
                 </div>
                 <div className="flex flex-wrap gap-2">
                   {config.bubbleGum && (
@@ -658,14 +655,7 @@ export function CustomizerPanel({
                       Blow a bubble
                     </button>
                   )}
-                  {config.serviceBell && (
-                    <button type="button" disabled={!onRingBell} onClick={onRingBell}
-                      className="rounded-full bg-[#342751] px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-40">
-                      Ring bell
-                    </button>
-                  )}
                 </div>
-                {config.serviceBell && bellError && <p role="alert" className="text-xs text-[#B42318]">{bellError}</p>}
               </div>
             )}
 

@@ -1,4 +1,5 @@
 import type { ConversationEyes } from './conversationEyes'
+import type { ConversationPresence } from './greetingPerformance'
 import type { BlendshapeMap } from '../types'
 
 export const MOUTH_CHANNELS = [
@@ -9,8 +10,10 @@ export const MOUTH_CHANNELS = [
 type Channel = typeof MOUTH_CHANNELS[number]
 type VisemeWeights = Partial<Record<Channel, number>>
 
+export const REST_SEAL = 0.82
+
 export const VISEMES = {
-  rest: {},
+  rest: { speechSeal: REST_SEAL },
   closed: { speechSeal: 1 },
   bite: { jawOpen: 0.16, speechBite: 1, mouthSmileLeft: 0.08, mouthSmileRight: 0.08, mouthStretchLeft: 0.12, mouthStretchRight: 0.12 },
   open: { jawOpen: 0.66, mouthStretchLeft: 0.12, mouthStretchRight: 0.12 },
@@ -29,7 +32,12 @@ export type MouthPose = Record<Channel, number>
 export type VisemeCue = { at: number; shape: Viseme }
 export type SpeechTrack = { duration: number; cues: VisemeCue[] }
 export type SpeechSample = SpeechTrack & { id: string; text: string; audio: string }
-export type SpeechDrive = { read: () => MouthPose | null; eyes: () => ConversationEyes | null; stop: () => void }
+export type SpeechDrive = {
+  read: () => MouthPose | null
+  eyes: () => ConversationEyes | null
+  presence?: () => ConversationPresence | null
+  stop: () => void
+}
 
 export const SPEECH_DRILLS: { name: string; shape: Viseme }[] = [
   { name: 'M / B / P', shape: 'closed' },

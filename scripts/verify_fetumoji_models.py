@@ -37,6 +37,7 @@ def verify_models(output):
     acc_nodes = {node["name"]: node for node in accessories["nodes"]}
 
     skin_morphs = morphs(head, head_nodes["FetumojiHead"])
+    require({"eyeBlinkLeftCurve", "eyeBlinkRightCurve"} <= skin_morphs, "The eyelids need their mid-blink correction")
     require(
         {"jawOpen", "eyeBlinkLeft", "eyeBlinkRight", "mouthSmileLeft", "mouthSmileRight",
          "cheekPuff", "noseSneerLeft", "noseSneerRight", "speechSeal", "speechBite"} <= skin_morphs,
@@ -96,6 +97,8 @@ def verify_models(output):
             require("mesh" in acc_nodes.get(node, {}), f"{node} is missing its earbud geometry")
     require(acc_nodes.get("WindUpKeyPivot", {}).get("children") and "mesh" in acc_nodes.get("WindUpKeySeat", {}),
             "The wind-up key needs its fitted seat and moving grip")
+    require(acc_nodes.get("EarTrumpetPivot", {}).get("children") and "mesh" in acc_nodes.get("EarTrumpetSeat", {}),
+            "The ear trumpet needs its fitted clip and articulated bell")
     hardware = next((m for m in accessories["materials"] if m["name"] == "AccHardware"), {})
     pbr = hardware.get("pbrMetallicRoughness", {})
     rgb = pbr.get("baseColorFactor", [])

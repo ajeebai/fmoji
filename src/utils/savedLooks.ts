@@ -110,7 +110,7 @@ function readLook(value: unknown): LookSnapshot {
       earbuds: typeof config.earbuds === 'boolean' ? config.earbuds : hadHeadphones,
       earbudColor: color(config.earbudColor ?? (hadHeadphones ? config.headwearColor : undefined), DEFAULT_CONFIG.earbudColor),
       bubbleGum: config.bubbleGum === true,
-      serviceBell: config.serviceBell === true,
+      earTrumpet: config.earTrumpet === true,
       bgColor: color(config.bgColor, DEFAULT_CONFIG.bgColor),
       lighting: choice(config.lighting, LIGHT_OPTIONS.map(({ id }) => id), 'apple'),
     },
