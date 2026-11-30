@@ -431,46 +431,55 @@ test('crafted accessories layer and the knit binding can be recolored', async ({
     headwear: 'beanie', beanieTrimColor: '#65729c' })
 })
 
-test('Borrowed Hands grip, stretch and release the cheeks, then replay', async ({ page }) => {
+test('the cigar, butterfly and bubble gum drive distinct reactions', async ({ page }) => {
   await instrumentScene(page)
   await page.goto('/')
   await waitForModel(page)
   const pick = (name: string) => page.getByRole('button', { name, exact: true })
   await pick('Accessories').click()
-  await pick('Borrowed Hands').click()
-  const waitForGrip = () => page.waitForFunction(() => {
-    const { scene } = window.studioTest
-    const head = scene.getObjectByName('FetumojiHead_1') as Mesh
-    const weights = head.morphTargetInfluences!
-    const channels = head.morphTargetDictionary!
-    return weights[channels.cheekPullLeft] > 0.75 && weights[channels.cheekPullRight] > 0.75 &&
-      scene.getObjectByName('BorrowedHandLeft')?.visible && scene.getObjectByName('BorrowedHandRight')?.visible
-  })
-  const waitForRelease = () => page.waitForFunction(() => {
-    const { scene } = window.studioTest
-    const head = scene.getObjectByName('FetumojiHead_1') as Mesh
-    return head.morphTargetInfluences![head.morphTargetDictionary!.cheekPullLeft] === 0 &&
-      head.morphTargetInfluences![head.morphTargetDictionary!.cheekPullRight] === 0 &&
-      scene.getObjectByName('BorrowedHandLeft')?.visible === false &&
-      scene.getObjectByName('BorrowedHandRight')?.visible === false
-  })
-  await waitForGrip()
-  await waitForRelease()
-  await pick('Pull cheeks').click()
-  await waitForGrip()
-  await waitForRelease()
 
   await pick('Cigar').click()
-  await page.waitForFunction(() => window.studioTest.scene.getObjectByName('Cigar')?.visible)
+  await page.waitForFunction(() => {
+    const { scene } = window.studioTest
+    const head = scene.getObjectByName('FetumojiHead_1') as Mesh
+    return scene.getObjectByName('Cigar')?.visible &&
+      head.morphTargetInfluences![head.morphTargetDictionary!.mouthLeft] > 0.22 &&
+      head.morphTargetInfluences![head.morphTargetDictionary!.eyeSquintLeft] > 0.12
+  })
   await pick('Butterfly').click()
   await page.waitForFunction(() => {
     const { scene } = window.studioTest
     const butterfly = scene.getObjectByName('Butterfly')
-    const wing = scene.getObjectByName('ButterflyWingLeft')
-    return butterfly && butterfly.position.y > 0.52 && wing && Math.abs(wing.rotation.y) > 0.6
+    const eye = scene.getObjectByName('EyeLeft')!
+    const head = scene.getObjectByName('FetumojiRig')!
+    return butterfly && butterfly.parent !== head && eye.rotation.y < -0.08 &&
+      eye.rotation.x < -0.07 && head.rotation.y < -0.06
   })
-  const stored = await page.evaluate(() => JSON.parse(localStorage.getItem('fetumoji.studio')!).current.config)
-  expect(stored).toMatchObject({ borrowedHands: true, cigar: true, butterfly: true })
+
+  await pick('Bubble Gum').click()
+  const waitForBubble = () => page.waitForFunction(() => {
+    const { scene } = window.studioTest
+    const gum = scene.getObjectByName('BubbleGum')
+    const head = scene.getObjectByName('FetumojiHead_1') as Mesh
+    const weight = (name: string) => head.morphTargetInfluences![head.morphTargetDictionary![name]]
+    return gum?.visible && gum.scale.x > 0.12 && gum.position.z > 1.09 && weight('mouthPucker') > 0.52 &&
+      weight('cheekPuff') > 0.25 && scene.getObjectByName('Cigar')?.visible === false &&
+      scene.getObjectByName('EyeLeft')!.rotation.x > 0.08
+  })
+  await waitForBubble()
+  await page.waitForFunction(() => {
+    const { scene } = window.studioTest
+    const head = scene.getObjectByName('FetumojiHead_1') as Mesh
+    return scene.getObjectByName('BubbleGum')?.visible === false &&
+      head.morphTargetInfluences![head.morphTargetDictionary!.mouthSmileLeft] > 0.32
+  })
+  await page.waitForFunction(() => window.studioTest.scene.getObjectByName('Cigar')?.visible)
+  await pick('Blow a bubble').click()
+  await waitForBubble()
+  const stored = await page.evaluate(() => JSON.parse(localStorage.getItem('fetumoji.studio')!).current)
+  expect(stored.config).toMatchObject({ bubbleGum: true, cigar: true, butterfly: true })
+  expect(stored.presetId).toBe('neutral')
+  expect(stored.shapes).toEqual({ mouthSmileLeft: 0.08, mouthSmileRight: 0.08 })
 })
 
 test('Y2K Pods migrate to Jewelry and layer with hats, glasses and earrings', async ({ page }) => {
@@ -529,7 +538,7 @@ test('chrome hardware, the wind-up key and Accessories persist with saved looks'
   await page.addInitScript(() => {
     if (!localStorage.getItem('fetumoji.studio')) {
       localStorage.setItem('fetumoji.studio', JSON.stringify({
-        version: 1, current: { config: { earrings: 'studs', hardwareFinish: 'gold', serviceBell: true } },
+        version: 1, current: { config: { earrings: 'studs', hardwareFinish: 'gold', serviceBell: true, earTrumpet: true, borrowedHands: true } },
       }))
     }
   })
@@ -558,28 +567,25 @@ test('chrome hardware, the wind-up key and Accessories persist with saved looks'
 
   await chooseView(page, 'Front')
   await pick('Accessories').click()
-  await expect(pick('Service Bell')).toHaveCount(0)
+  for (const name of ['Service Bell', 'Ear Trumpet', 'Borrowed Hands']) {
+    await expect(pick(name)).toHaveCount(0)
+  }
   await pick('Bubble Gum').click()
-  await page.waitForFunction(() => {
-    const gum = window.studioTest.scene.getObjectByName('BubbleGum')
-    return gum?.visible && gum.scale.x > 0.16 && gum.position.z > 1.10
-  })
-  await pick('Ear Trumpet').click()
-  await page.waitForFunction(() => window.studioTest.scene.getObjectByName('Acc_EarTrumpet')?.visible)
   await page.reload()
   await waitForModel(page)
   await pick('Accessories').click()
   await expect(pick('Bubble Gum')).toHaveAttribute('aria-pressed', 'true')
-  await expect(pick('Ear Trumpet')).toHaveAttribute('aria-pressed', 'true')
   const current = await page.evaluate(() => JSON.parse(localStorage.getItem('fetumoji.studio')!).current.config)
-  expect(current).not.toHaveProperty('serviceBell')
+  for (const key of ['serviceBell', 'earTrumpet', 'borrowedHands']) {
+    expect(current).not.toHaveProperty(key)
+  }
 })
 
-test('the greeting leads with gaze, unfolds the trumpet while listening and settles after speech', async ({ page }) => {
+test('the greeting leads with gaze and clears the mouth for speech', async ({ page }) => {
   await instrumentScene(page)
   await page.addInitScript(() => {
     localStorage.setItem('fetumoji.studio', JSON.stringify({
-      version: 1, current: { config: { earTrumpet: true, cigar: true } },
+      version: 1, current: { config: { butterfly: true, cigar: true } },
     }))
     const play = HTMLMediaElement.prototype.play
     HTMLMediaElement.prototype.play = function () {
@@ -605,7 +611,6 @@ test('the greeting leads with gaze, unfolds the trumpet while listening and sett
     return {
       gaze: scene.getObjectByName('EyeLeft')!.rotation.y,
       yaw: scene.getObjectByName('FetumojiRig')!.rotation.y,
-      trumpet: scene.getObjectByName('EarTrumpetPivot')!.rotation.z,
       jaw: morph('jawOpen'),
       seal: morph('speechSeal'),
       curve: morph('eyeBlinkLeftCurve'),
@@ -619,8 +624,6 @@ test('the greeting leads with gaze, unfolds the trumpet while listening and sett
   await expect.poll(async () => Math.abs((await frame()).yaw)).toBeLessThan(0.04)
   await seek(0.952)
   await expect.poll(async () => (await frame()).curve).toBeGreaterThan(0.4)
-  await seek(1.30)
-  await expect.poll(async () => (await frame()).trumpet).toBeGreaterThan(0.72)
   await seek(1.94)
   await expect.poll(async () => (await frame()).jaw).toBeGreaterThan(0.055)
   await expect.poll(async () => (await frame()).cigarVisible).toBe(false)
@@ -628,7 +631,6 @@ test('the greeting leads with gaze, unfolds the trumpet while listening and sett
   await expect.poll(async () => (await frame()).muted).toBe(false)
   await seek(2.30)
   await expect.poll(async () => (await frame()).jaw).toBeGreaterThan(0.15)
-  await expect.poll(async () => (await frame()).trumpet).toBeLessThan(0.15)
   await seek(4.94)
   await expect.poll(async () => (await frame()).seal).toBeGreaterThan(0.73)
   await expect.poll(async () => (await frame()).jaw).toBeLessThan(0.02)

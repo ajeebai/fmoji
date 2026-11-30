@@ -3,8 +3,18 @@ import type { MutableRefObject } from 'react'
 import { useFrame } from '@react-three/fiber'
 import * as THREE from 'three'
 import type { SceneCaptureState } from '../types'
+import type { ButterflyActing } from './accessoryActing'
 
 const WING_BOUNDS = { width: 0.155, bottom: -0.108, height: 0.244 }
+const FLIGHT_DURATION = 9.6
+const FLIGHT = new THREE.CatmullRomCurve3([
+  new THREE.Vector3(-0.74, 0.38, 1.20),
+  new THREE.Vector3(-0.57, 0.29, 1.41),
+  new THREE.Vector3(-0.23, 0.62, 1.24),
+  new THREE.Vector3(0.40, 0.48, 1.29),
+  new THREE.Vector3(0.49, 0.25, 1.48),
+  new THREE.Vector3(-0.01, 0.40, 1.51),
+], true)
 
 function createWings() {
   const fore = new THREE.Shape()
@@ -101,8 +111,8 @@ function createWings() {
   return { fore: paintWing(fore, true), hind: paintWing(hind, false) }
 }
 
-export function Butterfly({ look, captureRef }: {
-  look: MutableRefObject<THREE.Vector3>
+export function Butterfly({ acting, captureRef }: {
+  acting: MutableRefObject<ButterflyActing>
   captureRef: MutableRefObject<SceneCaptureState>
 }) {
   const root = useRef<THREE.Group>(null)
@@ -130,19 +140,21 @@ export function Butterfly({ look, captureRef }: {
     if (!root.current || !left.current || !right.current || captureRef.current.freezePose) return
     time.current += Math.min(delta, 0.16)
     const t = time.current
-    const phase = t * 0.61
-    const hover = Math.cos(phase)
-    const x = -0.12 - 0.65 * hover + 0.031 * Math.sin(t * 6.9)
-    const y = 0.43 + 0.245 * Math.sin(phase) + 0.042 * Math.sin(t * 4.1)
-    root.current.position.set(x, y, 1.19 + 0.11 * Math.sin(phase + 1.2))
-    root.current.rotation.set(-0.26 + 0.21 * Math.sin(phase), -0.28 * Math.cos(phase), -0.46 * Math.sin(phase))
-    look.current.copy(root.current.position)
-    const flap = 0.60 + 0.55 * Math.sin(t * 39 + 0.55 * Math.sin(t * 7.2))
+    const lap = t % FLIGHT_DURATION
+    const phase = lap / FLIGHT_DURATION * Math.PI * 2
+    FLIGHT.getPoint((phase - 0.42 * Math.sin(phase)) / (2 * Math.PI), root.current.position)
+    root.current.position.y += 0.021 * Math.sin(t * 5.0)
+    root.current.position.x += 0.016 * Math.sin(t * 4.3 + 0.6)
+    root.current.rotation.set(-0.25 + 0.17 * Math.sin(phase), -0.31 * Math.cos(phase), -0.41 * Math.sin(phase + 0.9))
+    acting.current.position.copy(root.current.position)
+    acting.current.attention = THREE.MathUtils.smoothstep(t, 0.14, 0.78) *
+      (0.16 + 0.84 * THREE.MathUtils.smoothstep(lap, 0.08, 1.10) * (1 - THREE.MathUtils.smoothstep(lap, 5.95, 7.34)))
+    const flap = 0.56 + 0.52 * Math.sin(t * 36 + 1.35 * Math.sin(t * 3.3))
     left.current.rotation.y = flap
     right.current.rotation.y = -flap
-  })
+  }, -2)
 
-  return <group ref={root} name="Butterfly" position={[-0.77, 0.41, 1.25]}>
+  return <group ref={root} name="Butterfly" position={[-0.74, 0.38, 1.20]}>
     {[left, right].map((ref, i) => (
       <group ref={ref} key={i} scale={[i === 0 ? 1 : -1, 1, 1]} name={i === 0 ? 'ButterflyWingLeft' : 'ButterflyWingRight'}>
         {Object.entries(wings).map(([name, wing]) => (

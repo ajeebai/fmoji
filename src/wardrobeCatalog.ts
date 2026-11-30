@@ -42,7 +42,6 @@ export const JEWELRY = [
 ] as const
 
 export const EARBUDS = { id: 'earbuds', label: 'Y2K Pods', icon: '🎧', product: ['Acc_Headphones'], color: '#a9baf4' } as const
-export const EAR_TRUMPET = { id: 'earTrumpet', label: 'Ear Trumpet', icon: '📯', product: ['Acc_EarTrumpet'] } as const
 
 export const FACE_DETAILS = [
   { id: 'nosePatch', label: 'Band-Aid', icon: '🩹', product: ['Acc_NosePatch'] },

@@ -19,7 +19,7 @@ export function SpeechPanel({ driveRef, onAudition }: {
   const greetingAudio = useRef<HTMLAudioElement | null>(null)
   const poseRef = useRef(makeMouthPose())
   const gazeRef = useRef({ x: 0, y: 0, blink: 0, brow: 0.03 })
-  const presenceRef = useRef({ weight: 0, listening: 0, pitch: 0, yaw: 0, roll: 0 })
+  const presenceRef = useRef({ weight: 0, pitch: 0, yaw: 0, roll: 0 })
   const [samples, setSamples] = useState<SpeechSample[]>([])
   const [selected, setSelected] = useState('')
   const [mode, setMode] = useState<'audio' | 'greeting' | Viseme | null>(null)

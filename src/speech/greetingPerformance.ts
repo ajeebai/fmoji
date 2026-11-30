@@ -6,7 +6,6 @@ import type { MouthPose, SpeechSample } from './visemes'
 
 export interface ConversationPresence {
   weight: number
-  listening: number
   pitch: number
   yaw: number
   roll: number
@@ -26,7 +25,6 @@ export function sampleGreetingPresence(time: number, spokenDuration: number, out
   const headTurn = ease(time, 0.59, 1.14) * (1 - ease(after, 0.16, 0.91))
   const breath = pulse(time, 1.62, 1.94, settings.lead + 0.16)
   out.weight = ease(time, 0.31, 0.69) * (1 - ease(after, 0.30, 1.01))
-  out.listening = ease(time, 0.57, 0.93) * (1 - ease(time, 1.72, settings.lead + 0.17))
   out.pitch = headTurn * 0.022 - breath * 0.051
   out.yaw = headTurn * 0.075
   out.roll = -headTurn * 0.028

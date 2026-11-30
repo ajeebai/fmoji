@@ -1620,19 +1620,6 @@ def fn_cheek_puff(i, p):
 
 add_head_sk("cheekPuff", fn_cheek_puff)
 
-def make_cheek_pull(side):
-    center = Vector((side * 0.63, -1.34, 15.94))
-
-    def fn(i, p):
-        if is_inner_v[i]:
-            return Vector()
-        w = ellip_weight(p, center, 0.42, 0.36, 0.30)
-        return Vector((side * 0.145 * w, -0.045 * w, 0.024 * w))
-    return fn
-
-add_head_sk("cheekPullLeft", make_cheek_pull(+1), smooth_passes=2)
-add_head_sk("cheekPullRight", make_cheek_pull(-1), smooth_passes=2)
-
 def make_cheek_squint(side):
     def fn(i, p):
         if is_inner_v[i] or p.y > -0.85:
@@ -2126,12 +2113,6 @@ key_seat, key_grip, key_origin = keepsakes["wind_up_key"](
 )
 key_parts = key_seat + key_grip
 key_group = join_to_group("Acc_WindUpKey", key_parts)
-
-trumpet_clip, trumpet_bell, trumpet_origin = keepsakes["ear_trumpet"](
-    ear_root_l, front_detail, contact["ear_mount"], make_acc_mat,
-    wardrobe["mesh_object"], create_tube, wardrobe["bead"],
-)
-trumpet_group = join_to_group("Acc_EarTrumpet", trumpet_clip + trumpet_bell)
 
 # --- ACCESSORY 5: SCULPTED ROYAL MINI CROWN (SEATED FLUSH BETWEEN TWIN CRESTS!) ---
 crown_parts = []
@@ -2807,19 +2788,7 @@ pods = fit["tree_for"](pod_parts, {})
 for name, states in hat_states.items():
     if any(pods.overlap(state) for state in states):
         raise RuntimeError(f"Y2K Pods intersect {name}")
-clip_points, clip_faces = fit["face_geometry"](trumpet_clip, {})
-bell_points, bell_faces = fit["face_geometry"](trumpet_bell, {})
-trumpet_faces = clip_faces + [tuple(i + len(clip_points) for i in face) for face in bell_faces]
-trumpet_states = []
-for step in range(9):
-    spin = Matrix.Rotation(-0.91 * step / 8, 3, 'Y')
-    points = clip_points + [trumpet_origin + spin @ (p - trumpet_origin) for p in bell_points]
-    wearable = BVHTree.FromPolygons(points, trumpet_faces)
-    for name, states in {"head": contact_surfaces, "earbuds": [pods], **hat_states}.items():
-        if any(wearable.overlap(state) for state in states):
-            raise RuntimeError(f"Ear trumpet intersects {name} at step {step}")
-    trumpet_states.append(wearable)
-wearable_states = {**hat_states, "Y2K Pods": [pods], "Ear trumpet": trumpet_states}
+wearable_states = {**hat_states, "Y2K Pods": [pods]}
 jewelry_parts = {
     "crest rings": cring_parts, "ear cuffs": ear_cuffs, "hoops": hoop_parts,
     "marble discs": disc_parts, "studs": stud_parts,
@@ -2961,17 +2930,13 @@ for obj, origin, poses in rigid_accessories:
 
 all_acc_objs = []
 swing_parents = {}
-for name, group, moving, origin in (
-    ("WindUpKeyPivot", key_group, key_grip, key_origin),
-    ("EarTrumpetPivot", trumpet_group, trumpet_bell, trumpet_origin),
-):
-    pivot = bpy.data.objects.new(name, None)
-    bpy.context.scene.collection.objects.link(pivot)
-    pivot.parent = group
-    pivot.location = (origin - head_center) * scale
-    all_acc_objs.append(pivot)
-    for part in moving:
-        swing_parents[part] = pivot, origin
+key_pivot = bpy.data.objects.new("WindUpKeyPivot", None)
+bpy.context.scene.collection.objects.link(key_pivot)
+key_pivot.parent = key_group
+key_pivot.location = (key_origin - head_center) * scale
+all_acc_objs.append(key_pivot)
+for part in key_grip:
+    swing_parents[part] = key_pivot, key_origin
 for swing in pendulums:
     group = swing["group"]
     suffix = "L" if swing["origin"].x > 0 else "R"

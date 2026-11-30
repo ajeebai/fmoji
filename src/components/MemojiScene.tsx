@@ -30,7 +30,7 @@ interface MemojiSceneProps {
   animStyle: CartoonAnimStyle
   fxType: AnimeFxType
   presetTriggerCount: number
-  pullCheeksCount: number
+  bubbleTriggerCount: number
   cameraView: CameraAnglePreset
   cameraViewTrigger: number
   isLive: boolean
@@ -390,7 +390,7 @@ export function MemojiScene({
   animStyle,
   fxType,
   presetTriggerCount,
-  pullCheeksCount,
+  bubbleTriggerCount,
   cameraView,
   cameraViewTrigger,
   isLive,
@@ -529,7 +529,7 @@ export function MemojiScene({
           animStyle={animStyle}
           fxType={fxType}
           presetTriggerCount={presetTriggerCount}
-          pullCheeksCount={pullCheeksCount}
+          bubbleTriggerCount={bubbleTriggerCount}
           isLive={isLive}
           speechRef={speechRef}
           liveShapesRef={liveShapesRef}

@@ -86,7 +86,13 @@ function readLook(value: unknown): LookSnapshot {
       .map(([key, value]) => [key, number(value, 0, 0, 1)])
   )
   const preset = EXPRESSION_PRESETS.find(({ id }) => id === look.presetId)
-  const presetId = look.presetId === 'custom' ? 'custom' : preset?.id ?? 'neutral'
+  // Older versions saved the bubble button's fixed puff as a Custom pose.
+  const fixedBubblePose = config.bubbleGum === true && look.presetId === 'custom' &&
+    Object.keys(shapes).length === 4 && shapes.cheekPuff === 1 && shapes.mouthPucker === 0.74 &&
+    shapes.mouthFunnel === 0.10 && shapes.browOuterUpLeft === 0.24 &&
+    head.yaw === 0.10 && head.roll === -0.035 && head.gazeX === -0.14 && head.gazeY === -0.18 && head.pitch === 0
+  const presetId = look.presetId === 'custom' && !fixedBubblePose ? 'custom' : preset?.id ?? 'neutral'
+  const savedHead = fixedBubblePose ? DEFAULT_LOOK.head : head
   const legacyPatchColor = config.eyewear === 'nosePatch' && config.eyewearColor !== DEFAULT_CONFIG.eyewearColor
     ? config.eyewearColor : undefined
   const wasBucketHat = config.headwear === 'bucketHat'
@@ -110,21 +116,19 @@ function readLook(value: unknown): LookSnapshot {
       earbuds: typeof config.earbuds === 'boolean' ? config.earbuds : hadHeadphones,
       earbudColor: color(config.earbudColor ?? (hadHeadphones ? config.headwearColor : undefined), DEFAULT_CONFIG.earbudColor),
       bubbleGum: config.bubbleGum === true,
-      earTrumpet: config.earTrumpet === true,
-      borrowedHands: config.borrowedHands === true,
       cigar: config.cigar === true,
       butterfly: config.butterfly === true,
       bgColor: color(config.bgColor, DEFAULT_CONFIG.bgColor),
       lighting: choice(config.lighting, LIGHT_OPTIONS.map(({ id }) => id), 'apple'),
     },
     presetId,
-    shapes: look.shapes ? shapes : preset?.shapes ?? DEFAULT_LOOK.shapes,
+    shapes: look.shapes && !fixedBubblePose ? shapes : preset?.shapes ?? DEFAULT_LOOK.shapes,
     head: {
-      pitch: number(head.pitch, preset?.head?.pitch ?? 0, -1, 1),
-      yaw: number(head.yaw, preset?.head?.yaw ?? 0, -1, 1),
-      roll: number(head.roll, preset?.head?.roll ?? 0, -1, 1),
-      gazeX: number(head.gazeX, preset?.head?.gazeX ?? 0, -1, 1),
-      gazeY: number(head.gazeY, preset?.head?.gazeY ?? 0, -1, 1),
+      pitch: number(savedHead.pitch, preset?.head?.pitch ?? 0, -1, 1),
+      yaw: number(savedHead.yaw, preset?.head?.yaw ?? 0, -1, 1),
+      roll: number(savedHead.roll, preset?.head?.roll ?? 0, -1, 1),
+      gazeX: number(savedHead.gazeX, preset?.head?.gazeX ?? 0, -1, 1),
+      gazeY: number(savedHead.gazeY, preset?.head?.gazeY ?? 0, -1, 1),
     },
     cameraView: choice(look.cameraView, ['threeQuarter', 'front', 'back'], 'threeQuarter'),
   }

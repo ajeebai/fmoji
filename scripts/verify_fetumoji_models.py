@@ -40,11 +40,13 @@ def verify_models(output):
     require({"eyeBlinkLeftCurve", "eyeBlinkRightCurve"} <= skin_morphs, "The eyelids need their mid-blink correction")
     require(
         {"jawOpen", "eyeBlinkLeft", "eyeBlinkRight", "mouthSmileLeft", "mouthSmileRight",
-         "cheekPuff", "cheekPullLeft", "cheekPullRight", "noseSneerLeft", "noseSneerRight",
+         "cheekPuff", "noseSneerLeft", "noseSneerRight",
          "speechSeal", "speechBite"} <= skin_morphs,
         "Head is missing a required expression",
     )
     require("beanieSeat" not in skin_morphs, "The beanie must fit without reshaping the head")
+    require(not ({"cheekPullLeft", "cheekPullRight"} & skin_morphs), "Retired cheek-pull shapes are still exported")
+    require(not any("EarTrumpet" in name for name in acc_nodes), "The retired ear trumpet is still exported")
     for part in ("TeethUpper", "TeethLower", "GumUpper", "GumLower", "Tongue"):
         require("jawOpen" in morphs(head, head_nodes[part]), f"{part} no longer follows the jaw")
 
@@ -98,8 +100,6 @@ def verify_models(output):
             require("mesh" in acc_nodes.get(node, {}), f"{node} is missing its earbud geometry")
     require(acc_nodes.get("WindUpKeyPivot", {}).get("children") and "mesh" in acc_nodes.get("WindUpKeySeat", {}),
             "The wind-up key needs its fitted seat and moving grip")
-    require(acc_nodes.get("EarTrumpetPivot", {}).get("children") and "mesh" in acc_nodes.get("EarTrumpetSeat", {}),
-            "The ear trumpet needs its fitted clip and articulated bell")
     hardware = next((m for m in accessories["materials"] if m["name"] == "AccHardware"), {})
     pbr = hardware.get("pbrMetallicRoughness", {})
     rgb = pbr.get("baseColorFactor", [])

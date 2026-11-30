@@ -4,8 +4,9 @@ import { useFrame } from '@react-three/fiber'
 import * as THREE from 'three'
 import type { SceneCaptureState } from '../types'
 import { closestSkinVertex } from './propSurface'
+import type { CigarActing } from './accessoryActing'
 
-const CIGAR_AXIS = new THREE.Vector3(0.83, -0.24, 0.49).normalize()
+const UP = new THREE.Vector3(0, 1, 0)
 const LENGTH = 0.29
 const SMOKE_PUFFS = 7
 
@@ -24,12 +25,13 @@ function createSmokeTexture() {
   return new THREE.CanvasTexture(canvas)
 }
 
-export function Cigar({ skin, available, captureRef }: {
+export function Cigar({ skin, acting, captureRef }: {
   skin: THREE.Mesh
-  available: MutableRefObject<boolean>
+  acting: MutableRefObject<CigarActing>
   captureRef: MutableRefObject<SceneCaptureState>
 }) {
   const root = useRef<THREE.Group>(null)
+  const roll = useRef<THREE.Group>(null)
   const smoke = useRef<(THREE.Sprite | null)[]>([])
   const time = useRef(0)
   const corner = useMemo(() => ({
@@ -66,32 +68,36 @@ export function Cigar({ skin, available, captureRef }: {
     finish.ash.dispose()
     finish.smoke.dispose()
   }, [finish])
-  const orientation = useMemo(() => new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), CIGAR_AXIS), [])
+  const axis = useMemo(() => new THREE.Vector3(), [])
 
   useFrame((_, delta) => {
-    if (!root.current || captureRef.current.freezePose) return
-    root.current.visible = available.current
+    if (!root.current || !roll.current || captureRef.current.freezePose) return
+    const { visible, grip, draw, exhale } = acting.current
+    root.current.visible = visible
     if (!root.current.visible) return
     skin.getVertexPosition(corner.index, corner.point)
     root.current.position.copy(corner.point)
     root.current.position.z += 0.019
+    // Lift follows the mouth corner as the lips tighten, then falls as they soften.
+    axis.set(0.83, -0.29 + 0.072 * grip + 0.21 * draw - 0.035 * exhale, 0.49).normalize()
+    roll.current.quaternion.setFromUnitVectors(UP, axis)
     time.current += Math.min(delta, 0.16)
     smoke.current.forEach((wisp, i) => {
       if (!wisp) return
       const age = (time.current * 0.42 + i / SMOKE_PUFFS) % 1
       const curl = Math.sin(age * 5.1 + Math.sin(time.current * 0.39) * 0.5)
-      wisp.position.copy(CIGAR_AXIS).multiplyScalar(LENGTH)
+      wisp.position.copy(axis).multiplyScalar(LENGTH)
       wisp.position.x += age * (0.020 + 0.13 * curl)
       wisp.position.y += age * 0.43
       wisp.position.z += age * 0.05
       wisp.scale.set(0.030 + age * 0.20, 0.042 + age * 0.24, 1)
       wisp.material.rotation = curl * 0.6
-      wisp.material.opacity = 0.36 * Math.sin(Math.PI * age) * (1 - age)
+      wisp.material.opacity = (0.27 + 0.28 * exhale) * Math.sin(Math.PI * age) * (1 - age)
     })
   })
 
   return <group ref={root} name="Cigar" visible={false}>
-    <group quaternion={orientation}>
+    <group ref={roll}>
       <mesh geometry={finish.roll}>
         <meshStandardMaterial color="#64361f" roughness={0.75} />
       </mesh>

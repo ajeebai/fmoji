@@ -52,55 +52,6 @@ def wind_up_key(surfaces, radial_point, clear, material, mesh, tube, bead):
     return fixed, moving, pivot
 
 
-def ear_trumpet(ear, front, ear_mount, material, mesh, tube, bead):
-    """An enamel listening horn on a small hinged ear clip."""
-    edge = material("AccTrumpetChrome", (0.59, 0.66, 0.73), rough=0.21, metal=0.93, coat=0.35)
-    lacquer = material("AccTrumpetEnamel", (0.067, 0.36, 0.32), rough=0.29, metal=0.22, coat=0.65)
-    inner = material("AccTrumpetInterior", (0.023, 0.096, 0.085), rough=0.43, metal=0.40, coat=0.16)
-    mount = front(ear.x + 0.213, ear.z + 0.091, 0.042)
-    pivot = mount + Vector((0.110, -0.053, 0.012))
-    fixed = [
-        ear_mount("EarTrumpetSeat", mount.x, mount.z, front, edge, mesh),
-        tube("EarTrumpetArm", [mount, mount.lerp(pivot, 0.55) + Vector((0, -0.008, 0.018)), pivot],
-             0.023, segs=14, mat=edge),
-        bead("EarTrumpetHinge", pivot, (0.036, 0.029, 0.032), edge),
-    ]
-
-    rings, sections = 20, 48
-    centers = [pivot + Vector((0.018 + 0.096 * t + 0.076 * t * t, -0.020 - 0.025 * t,
-                               -0.025 - 0.259 * t)) for t in (i / (rings - 1) for i in range(rings))]
-    vertices = []
-    for i, center in enumerate(centers):
-        direction = (centers[min(i + 1, rings - 1)] - centers[max(i - 1, 0)]).normalized()
-        u = direction.cross(Vector((0, 1, 0))).normalized()
-        v = direction.cross(u)
-        radius = 0.027 + 0.094 * (i / (rings - 1)) ** 2.36
-        for layer in (0.0, -0.009):
-            for j in range(sections):
-                angle = j * math.tau / sections
-                vertices.append(center + (u * math.cos(angle) + v * math.sin(angle)) * (radius + layer))
-
-    faces = []
-    for i in range(rings - 1):
-        a = i * sections * 2
-        b = a + sections * 2
-        for j in range(sections):
-            k = (j + 1) % sections
-            faces.append((a+j, a+k, b+k, b+j))
-            faces.append((a+j+sections, b+j+sections, b+k+sections, a+k+sections))
-    lip = (rings - 1) * sections * 2
-    for j in range(sections):
-        k = (j + 1) % sections
-        faces.extend(((j, j+sections, k+sections, k), (lip+j, lip+k, lip+k+sections, lip+j+sections)))
-    horn = mesh("EarTrumpetBell", vertices, faces, lacquer)
-    horn.data.materials.append(inner)
-    for face in horn.data.polygons[: 2 * (rings - 1) * sections]:
-        if face.index % 2:
-            face.material_index = 1
-    rim = tube("EarTrumpetRim", vertices[lip:lip+sections], 0.009, segs=10, mat=edge, closed=True)
-    return fixed, [horn, rim], pivot
-
-
 def make_headwear(items, seat_y, surface, surfaces, raise_contact, material, mesh, tube, bead, join, rgb):
     """Each keepsake has a compact fitted underside hidden by its own silhouette."""
     for item in items:

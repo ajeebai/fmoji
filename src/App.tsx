@@ -78,7 +78,7 @@ export default function App() {
   const toastTimer = useRef<number | null>(null)
   const tracker = useFaceTracker()
   const speechRef = useRef<SpeechDrive | null>(null)
-  const [pullCheeksCount, setPullCheeksCount] = useState(0)
+  const [bubbleTriggerCount, setBubbleTriggerCount] = useState(0)
 
   const [wardrobeThumbnails, setWardrobeThumbnails] = useState<Record<string, string>>({})
   const storeWardrobeThumbnail = useCallback((key: string, image: string) => {
@@ -142,10 +142,7 @@ export default function App() {
 
   const handleBlowBubble = () => {
     if (tracker.isActive || tracker.isLoading) tracker.stop()
-    setActivePresetId('custom')
-    setPresetTriggerCount((count) => count + 1)
-    setManualShapes({ cheekPuff: 1, mouthPucker: 0.74, mouthFunnel: 0.10, browOuterUpLeft: 0.24 })
-    setManualHead({ ...NEUTRAL_HEAD, yaw: 0.10, roll: -0.035, gazeX: -0.14, gazeY: -0.18 })
+    setBubbleTriggerCount((count) => count + 1)
   }
 
   const handleSelectPreset = useCallback(
@@ -404,7 +401,7 @@ export default function App() {
           animStyle={animStyle}
           fxType={fxType}
           presetTriggerCount={presetTriggerCount}
-          pullCheeksCount={pullCheeksCount}
+          bubbleTriggerCount={bubbleTriggerCount}
           cameraView={cameraView}
           cameraViewTrigger={cameraViewTrigger}
           isLive={tracker.status === 'tracking'}
@@ -754,7 +751,6 @@ export default function App() {
         canUndoTattoo={tattooHistory.length > 0}
         speechRef={speechRef}
         onPuff={handleBlowBubble}
-        onPullCheeks={() => setPullCheeksCount((count) => count + 1)}
         onSpeechAudition={() => {
           if (tracker.isActive || tracker.isLoading) tracker.stop()
         }}
