@@ -1620,6 +1620,19 @@ def fn_cheek_puff(i, p):
 
 add_head_sk("cheekPuff", fn_cheek_puff)
 
+def make_cheek_pull(side):
+    center = Vector((side * 0.63, -1.34, 15.94))
+
+    def fn(i, p):
+        if is_inner_v[i]:
+            return Vector()
+        w = ellip_weight(p, center, 0.42, 0.36, 0.30)
+        return Vector((side * 0.145 * w, -0.045 * w, 0.024 * w))
+    return fn
+
+add_head_sk("cheekPullLeft", make_cheek_pull(+1), smooth_passes=2)
+add_head_sk("cheekPullRight", make_cheek_pull(-1), smooth_passes=2)
+
 def make_cheek_squint(side):
     def fn(i, p):
         if is_inner_v[i] or p.y > -0.85:

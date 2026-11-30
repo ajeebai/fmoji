@@ -3,6 +3,7 @@ import type { MutableRefObject } from 'react'
 import { useFrame } from '@react-three/fiber'
 import * as THREE from 'three'
 import type { SceneCaptureState } from '../types'
+import { closestSkinVertex } from './propSurface'
 
 const gumProfile = [
   [0, -1.02], [0.11, -1.015], [0.18, -0.975], [0.28, -0.913], [0.51, -0.795],
@@ -34,21 +35,7 @@ export function BubbleGum({ skin, inflation, captureRef }: {
   const lips = useMemo(() => {
     // Find two nearby lip vertices on the normalized sculpt, then read their
     // deformed positions during a puff.
-    const position = skin.geometry.attributes.position
-    const point = new THREE.Vector3()
-    const indices = [[0, -0.585, 0.987], [0, -0.626, 0.973]].map(([x, y, z]) => {
-      const target = new THREE.Vector3(x, y, z)
-      let bestDistance = Infinity
-      let closest = 0
-      for (let i = 0; i < position.count; i++) {
-        const distance = point.fromBufferAttribute(position, i).distanceToSquared(target)
-        if (distance < bestDistance) {
-          closest = i
-          bestDistance = distance
-        }
-      }
-      return closest
-    })
+    const indices = [closestSkinVertex(skin, [0, -0.585, 0.987]), closestSkinVertex(skin, [0, -0.626, 0.973])]
     return { indices, upper: new THREE.Vector3(), lower: new THREE.Vector3() }
   }, [skin])
 

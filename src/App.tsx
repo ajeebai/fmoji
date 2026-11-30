@@ -78,6 +78,7 @@ export default function App() {
   const toastTimer = useRef<number | null>(null)
   const tracker = useFaceTracker()
   const speechRef = useRef<SpeechDrive | null>(null)
+  const [pullCheeksCount, setPullCheeksCount] = useState(0)
 
   const [wardrobeThumbnails, setWardrobeThumbnails] = useState<Record<string, string>>({})
   const storeWardrobeThumbnail = useCallback((key: string, image: string) => {
@@ -403,6 +404,7 @@ export default function App() {
           animStyle={animStyle}
           fxType={fxType}
           presetTriggerCount={presetTriggerCount}
+          pullCheeksCount={pullCheeksCount}
           cameraView={cameraView}
           cameraViewTrigger={cameraViewTrigger}
           isLive={tracker.status === 'tracking'}
@@ -752,6 +754,7 @@ export default function App() {
         canUndoTattoo={tattooHistory.length > 0}
         speechRef={speechRef}
         onPuff={handleBlowBubble}
+        onPullCheeks={() => setPullCheeksCount((count) => count + 1)}
         onSpeechAudition={() => {
           if (tracker.isActive || tracker.isLoading) tracker.stop()
         }}

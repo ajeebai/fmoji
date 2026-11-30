@@ -431,6 +431,48 @@ test('crafted accessories layer and the knit binding can be recolored', async ({
     headwear: 'beanie', beanieTrimColor: '#65729c' })
 })
 
+test('Borrowed Hands grip, stretch and release the cheeks, then replay', async ({ page }) => {
+  await instrumentScene(page)
+  await page.goto('/')
+  await waitForModel(page)
+  const pick = (name: string) => page.getByRole('button', { name, exact: true })
+  await pick('Accessories').click()
+  await pick('Borrowed Hands').click()
+  const waitForGrip = () => page.waitForFunction(() => {
+    const { scene } = window.studioTest
+    const head = scene.getObjectByName('FetumojiHead_1') as Mesh
+    const weights = head.morphTargetInfluences!
+    const channels = head.morphTargetDictionary!
+    return weights[channels.cheekPullLeft] > 0.75 && weights[channels.cheekPullRight] > 0.75 &&
+      scene.getObjectByName('BorrowedHandLeft')?.visible && scene.getObjectByName('BorrowedHandRight')?.visible
+  })
+  const waitForRelease = () => page.waitForFunction(() => {
+    const { scene } = window.studioTest
+    const head = scene.getObjectByName('FetumojiHead_1') as Mesh
+    return head.morphTargetInfluences![head.morphTargetDictionary!.cheekPullLeft] === 0 &&
+      head.morphTargetInfluences![head.morphTargetDictionary!.cheekPullRight] === 0 &&
+      scene.getObjectByName('BorrowedHandLeft')?.visible === false &&
+      scene.getObjectByName('BorrowedHandRight')?.visible === false
+  })
+  await waitForGrip()
+  await waitForRelease()
+  await pick('Pull cheeks').click()
+  await waitForGrip()
+  await waitForRelease()
+
+  await pick('Cigar').click()
+  await page.waitForFunction(() => window.studioTest.scene.getObjectByName('Cigar')?.visible)
+  await pick('Butterfly').click()
+  await page.waitForFunction(() => {
+    const { scene } = window.studioTest
+    const butterfly = scene.getObjectByName('Butterfly')
+    const wing = scene.getObjectByName('ButterflyWingLeft')
+    return butterfly && butterfly.position.y > 0.52 && wing && Math.abs(wing.rotation.y) > 0.6
+  })
+  const stored = await page.evaluate(() => JSON.parse(localStorage.getItem('fetumoji.studio')!).current.config)
+  expect(stored).toMatchObject({ borrowedHands: true, cigar: true, butterfly: true })
+})
+
 test('Y2K Pods migrate to Jewelry and layer with hats, glasses and earrings', async ({ page }) => {
   await instrumentScene(page)
   await page.addInitScript(() => {
@@ -537,7 +579,7 @@ test('the greeting leads with gaze, unfolds the trumpet while listening and sett
   await instrumentScene(page)
   await page.addInitScript(() => {
     localStorage.setItem('fetumoji.studio', JSON.stringify({
-      version: 1, current: { config: { earTrumpet: true } },
+      version: 1, current: { config: { earTrumpet: true, cigar: true } },
     }))
     const play = HTMLMediaElement.prototype.play
     HTMLMediaElement.prototype.play = function () {
@@ -552,6 +594,7 @@ test('the greeting leads with gaze, unfolds the trumpet while listening and sett
   await page.goto('/')
   await waitForModel(page)
   const pick = (name: string) => page.getByRole('button', { name, exact: true })
+  await page.waitForFunction(() => window.studioTest.scene.getObjectByName('Cigar')?.visible)
   await pick('Speech').click()
   await pick('Mute audio').click()
   await pick('Play greeting').click()
@@ -567,6 +610,7 @@ test('the greeting leads with gaze, unfolds the trumpet while listening and sett
       seal: morph('speechSeal'),
       curve: morph('eyeBlinkLeftCurve'),
       muted: window.greetingAudio?.muted,
+      cigarVisible: scene.getObjectByName('Cigar')!.visible,
     }
   })
   const seek = (time: number) => page.evaluate((t) => { window.greetingAudio!.currentTime = t }, time)
@@ -579,6 +623,7 @@ test('the greeting leads with gaze, unfolds the trumpet while listening and sett
   await expect.poll(async () => (await frame()).trumpet).toBeGreaterThan(0.72)
   await seek(1.94)
   await expect.poll(async () => (await frame()).jaw).toBeGreaterThan(0.055)
+  await expect.poll(async () => (await frame()).cigarVisible).toBe(false)
   await pick('Mute audio').click()
   await expect.poll(async () => (await frame()).muted).toBe(false)
   await seek(2.30)
@@ -589,6 +634,7 @@ test('the greeting leads with gaze, unfolds the trumpet while listening and sett
   await expect.poll(async () => (await frame()).jaw).toBeLessThan(0.02)
   await pick('Stop greeting').click()
   await expect(pick('Play greeting')).toBeEnabled()
+  await expect.poll(async () => (await frame()).cigarVisible).toBe(true)
 })
 
 test('speech follows audio time, including closures, lip contact, seeking and stop', async ({ page }) => {

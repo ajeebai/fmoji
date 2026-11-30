@@ -27,10 +27,13 @@ import { useSurfaceTattoos } from '../hooks/useSurfaceTattoos'
 import { isSpeechChannel, REST_SEAL } from '../speech/visemes'
 import type { SpeechDrive } from '../speech/visemes'
 import { AnimeFxProps } from './AnimeFxProps'
+import { BorrowedHands, CHEEK_PULL_DURATION, cheekPull } from './BorrowedHands'
 import { BubbleGum } from './BubbleGum'
+import { Butterfly } from './Butterfly'
+import { Cigar } from './Cigar'
 
-const HEAD_MODEL_URL = '/models/fetumoji_head.glb?v=23'
-export const ACCESSORIES_MODEL_URL = '/models/fetumoji_accessories.glb?v=36'
+const HEAD_MODEL_URL = '/models/fetumoji_head.glb?v=24'
+export const ACCESSORIES_MODEL_URL = '/models/fetumoji_accessories.glb?v=37'
 
 interface FetumojiModelProps {
   config: MemojiConfig
@@ -39,6 +42,7 @@ interface FetumojiModelProps {
   animStyle: CartoonAnimStyle
   fxType: AnimeFxType
   presetTriggerCount: number
+  pullCheeksCount: number
   isLive: boolean
   speechRef: React.MutableRefObject<SpeechDrive | null>
   liveShapesRef: React.MutableRefObject<BlendshapeMap>
@@ -111,6 +115,7 @@ export function FetumojiModel({
   animStyle,
   fxType,
   presetTriggerCount,
+  pullCheeksCount,
   isLive,
   speechRef,
   liveShapesRef,
@@ -129,6 +134,10 @@ export function FetumojiModel({
 
   const headGroupRef = useRef<THREE.Group>(null)
   const gumInflation = useRef(0)
+  const cheekTime = useRef(CHEEK_PULL_DURATION)
+  const handMotion = useRef({ equipped: false, trigger: pullCheeksCount })
+  const cigarAvailable = useRef(false)
+  const butterflyLook = useRef(new THREE.Vector3(-0.77, 0.41, 1.25))
   const keyMotion = useRef({ equipped: false, speaking: false, trigger: -1, angle: 0, goal: 0 })
   const trumpetPreview = useRef({ equipped: false, elapsed: 0 })
   const blinkTimerRef = useRef(3.2)
@@ -958,6 +967,26 @@ export function FetumojiModel({
       activeShapes.mouthStretchLeft ?? 0, activeShapes.mouthStretchRight ?? 0)
     const restingSeal = REST_SEAL * (1 - THREE.MathUtils.smoothstep(mouthMotion, 0.03, 0.25))
 
+    const hands = handMotion.current
+    if (!config.borrowedHands) {
+      cheekTime.current = CHEEK_PULL_DURATION
+    } else if (!hands.equipped || hands.trigger !== pullCheeksCount) {
+      // Replay requests during a grip wait for release before starting the next one.
+      if (!hands.equipped || cheekTime.current >= CHEEK_PULL_DURATION) {
+        cheekTime.current = 0
+        hands.trigger = pullCheeksCount
+      }
+    }
+    hands.equipped = config.borrowedHands
+    if (cheekTime.current < CHEEK_PULL_DURATION) {
+      cheekTime.current += Math.min(0.16, delta)
+    }
+    const pullLeft = cheekPull(cheekTime.current)
+    const pullRight = cheekPull(cheekTime.current - 0.07)
+    const pinchReaction = Math.max(pullLeft, pullRight)
+    cigarAvailable.current = config.cigar && !speech && mouthMotion < 0.34 &&
+      (!config.bubbleGum || gumInflation.current < 0.06) && cheekTime.current >= CHEEK_PULL_DURATION
+
     const trumpet = trumpetPreview.current
     if (config.earTrumpet && accRefs.trumpet) {
       trumpet.elapsed = trumpet.equipped ? trumpet.elapsed + Math.min(0.16, delta) : 0
@@ -1023,6 +1052,11 @@ export function FetumojiModel({
       for (const [name, idx] of Object.entries(dict)) {
         if (name === 'eyeBlinkLeftCurve' || name === 'eyeBlinkRightCurve') continue
         let target = activeShapes[name] ?? 0
+        if (name === 'cheekPullLeft') target = pullLeft
+        if (name === 'cheekPullRight') target = pullRight
+        if (!isLive && !speech && name === 'browInnerUp') target = Math.max(target, pinchReaction * 0.27)
+        if (!isLive && !speech && name === 'mouthStretchLeft') target = Math.max(target, pullLeft * 0.28)
+        if (!isLive && !speech && name === 'mouthStretchRight') target = Math.max(target, pullRight * 0.28)
         const isBlink = name === 'eyeBlinkLeft' || name === 'eyeBlinkRight'
         if (speechEyes && name.startsWith('eye')) {
           target = THREE.MathUtils.lerp(target, isBlink ? speechEyes.blink : 0, speechMix)
@@ -1050,9 +1084,8 @@ export function FetumojiModel({
         if (!seen.has(name)) {
           seen.add(name)
           if (!springs[name]) springs[name] = { val: 0, vel: 0 }
-          if (speech && isSpeechChannel(name)) {
-            // The audio clock already interpolates the mouth. A second spring
-            // would delay brief consonant closures.
+          if (name === 'cheekPullLeft' || name === 'cheekPullRight' || (speech && isSpeechChannel(name))) {
+            // These weights follow the prop or audio timeline directly.
             springs[name].val = target
             springs[name].vel = 0
           } else if (speechEyes && isBlink) {
@@ -1162,8 +1195,11 @@ export function FetumojiModel({
     const manualGaze = isLive ? liveHeadRef.current : manualHead
     const restX = THREE.MathUtils.clamp(manualGaze.gazeX, -1, 1)
     const restY = THREE.MathUtils.clamp(manualGaze.gazeY, -1, 1)
-    const gazeX = THREE.MathUtils.lerp(restX, speechEyes?.x ?? restX, speechMix)
-    const gazeY = THREE.MathUtils.lerp(restY, speechEyes?.y ?? restY, speechMix)
+    const noticed = config.butterfly && !isLive && !speechEyes && eyesOpen ? 0.69 : 0
+    const idleX = THREE.MathUtils.lerp(restX, THREE.MathUtils.clamp(butterflyLook.current.x * 1.21, -1, 1), noticed)
+    const idleY = THREE.MathUtils.lerp(restY, THREE.MathUtils.clamp(0.35 + butterflyLook.current.y, -1, 1), noticed)
+    const gazeX = THREE.MathUtils.lerp(idleX, speechEyes?.x ?? idleX, speechMix)
+    const gazeY = THREE.MathUtils.lerp(idleY, speechEyes?.y ?? idleY, speechMix)
 
     for (const eye of [headRefs.eyeLeft, headRefs.eyeRight]) {
       if (eye) {
@@ -1173,7 +1209,7 @@ export function FetumojiModel({
         eObj.rotation.x = THREE.MathUtils.lerp(eObj.rotation.x, -gazeY * 0.22, response)
       }
     }
-  })
+  }, -1)
 
   return (
     <group ref={headGroupRef} name="FetumojiRig">
@@ -1192,6 +1228,13 @@ export function FetumojiModel({
       {config.bubbleGum && headRefs.skin && (
         <BubbleGum skin={headRefs.skin} inflation={gumInflation} captureRef={captureRef} />
       )}
+      {config.borrowedHands && headRefs.skin && (
+        <BorrowedHands skin={headRefs.skin} elapsed={cheekTime} captureRef={captureRef} />
+      )}
+      {config.cigar && headRefs.skin && (
+        <Cigar skin={headRefs.skin} available={cigarAvailable} captureRef={captureRef} />
+      )}
+      {config.butterfly && <Butterfly look={butterflyLook} captureRef={captureRef} />}
       <AnimeFxProps
         fxType={fxType}
         visible

@@ -40,7 +40,8 @@ def verify_models(output):
     require({"eyeBlinkLeftCurve", "eyeBlinkRightCurve"} <= skin_morphs, "The eyelids need their mid-blink correction")
     require(
         {"jawOpen", "eyeBlinkLeft", "eyeBlinkRight", "mouthSmileLeft", "mouthSmileRight",
-         "cheekPuff", "noseSneerLeft", "noseSneerRight", "speechSeal", "speechBite"} <= skin_morphs,
+         "cheekPuff", "cheekPullLeft", "cheekPullRight", "noseSneerLeft", "noseSneerRight",
+         "speechSeal", "speechBite"} <= skin_morphs,
         "Head is missing a required expression",
     )
     require("beanieSeat" not in skin_morphs, "The beanie must fit without reshaping the head")

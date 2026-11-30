@@ -68,6 +68,7 @@ interface CustomizerPanelProps {
   speechRef: React.MutableRefObject<SpeechDrive | null>
   onSpeechAudition: () => void
   onPuff: () => void
+  onPullCheeks: () => void
   drawerRef?: RefObject<HTMLElement>
 }
 
@@ -217,6 +218,7 @@ export function CustomizerPanel({
   speechRef,
   onSpeechAudition,
   onPuff,
+  onPullCheeks,
   drawerRef,
 }: CustomizerPanelProps) {
   const [collapsed, setCollapsed] = useState(false)
@@ -647,12 +649,24 @@ export function CustomizerPanel({
                   <WardrobeTile label={EAR_TRUMPET.label} icon={EAR_TRUMPET.icon}
                     thumbnail={thumbnails[`accessory-${EAR_TRUMPET.id}`]} active={config.earTrumpet}
                     onClick={() => onChangeConfig({ earTrumpet: !config.earTrumpet })} />
+                  <WardrobeTile label="Borrowed Hands" icon="🤏" active={config.borrowedHands}
+                    onClick={() => onChangeConfig({ borrowedHands: !config.borrowedHands })} />
+                  <WardrobeTile label="Cigar" icon="🎬" active={config.cigar}
+                    onClick={() => onChangeConfig({ cigar: !config.cigar })} />
+                  <WardrobeTile label="Butterfly" icon="🦋" active={config.butterfly}
+                    onClick={() => onChangeConfig({ butterfly: !config.butterfly })} />
                 </div>
                 <div className="flex flex-wrap gap-2">
                   {config.bubbleGum && (
                     <button type="button" onClick={onPuff}
                       className="rounded-full bg-[#F2F2F7] px-3 py-1.5 text-xs font-semibold text-[#3A3A3C]">
                       Blow a bubble
+                    </button>
+                  )}
+                  {config.borrowedHands && (
+                    <button type="button" onClick={onPullCheeks}
+                      className="rounded-full bg-[#F2F2F7] px-3 py-1.5 text-xs font-semibold text-[#3A3A3C]">
+                      Pull cheeks
                     </button>
                   )}
                 </div>
