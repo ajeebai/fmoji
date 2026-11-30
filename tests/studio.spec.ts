@@ -475,6 +475,11 @@ test('Y2K Pods migrate to Jewelry and layer with hats, glasses and earrings', as
   })
   const stored = await page.evaluate(() => JSON.parse(localStorage.getItem('fetumoji.studio')!).current.config)
   expect(stored).toMatchObject({ headwear: 'beanie', earbuds: true, earbudColor: '#c6dbed', earrings: 'hoops', eyewear: 'pilot' })
+
+  await pick('Double-Rail Cuffs').click()
+  await page.waitForFunction(() => ['Acc_EarCuffs', 'Acc_Headphones'].every(
+    (name) => window.studioTest.scene.getObjectByName(name)?.visible,
+  ))
 })
 
 test('chrome hardware and the three interactive props work with saved looks and speech', async ({ page }) => {

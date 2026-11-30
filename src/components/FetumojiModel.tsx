@@ -32,7 +32,7 @@ import { BubbleGum } from './StudioProps'
 import type { BellPerformance } from '../hooks/useServiceBell'
 
 const HEAD_MODEL_URL = '/models/fetumoji_head.glb?v=22'
-export const ACCESSORIES_MODEL_URL = '/models/fetumoji_accessories.glb?v=34'
+export const ACCESSORIES_MODEL_URL = '/models/fetumoji_accessories.glb?v=35'
 
 interface FetumojiModelProps {
   config: MemojiConfig

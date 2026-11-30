@@ -123,36 +123,43 @@ def stem_earbud(side, anchor, surfaces, casing, metal, rubber, mesh, tube, bead)
     def cut(angle, size, depth):
         c, s = cos(angle), sin(angle)
         tip = max(0, cos(angle - 0.47)) ** 8
-        x = size * (c * (0.074 + 0.009 * c) + tip * 0.017)
-        z = size * (s * 0.062 + tip * 0.014)
-        return center + Vector((side * x, 1.47 * x + z * 0.20 - depth, z))
+        x = size * (c * (0.072 + 0.010 * c) + tip * 0.017)
+        height = 0.060 - 0.020 * max(0, -s)
+        z = size * (s * height + tip * 0.013) + 0.23 * x
+        return center + Vector((side * x, 1.55 * x - 0.86 * z - depth, z))
 
-    # Sit the raked housing just over the silicone seat. Probe the entire
-    # footprint to allow for the ridge in front of the pocket.
+    def ear_surface(point, gap):
+        return radial_point(Vector((point.x, 0.43, point.z)), axis, surfaces, gap)
+
+    # Match the down-and-in slope of the concha before dressing the shell.
     offsets = []
     for row in range(1, 9):
         for angle in angles:
             p = cut(angle, row / 8, 0)
-            ray = Vector((p.x, 0.43, p.z))
-            hit = radial_point(ray, axis, surfaces, 0.012)
+            hit = ear_surface(p, 0.012)
             if hit is not None:
                 offsets.append(hit.y - (p.y - center.y))
     center.y = min(offsets)
 
-    lower = [(0.38, -0.058), (0.64, -0.035), (0.86, -0.009)]
+    lower = [(0.34, -0.044, 1.0), (0.60, -0.029, 0.72), (0.86, -0.008, 0.26)]
     points = []
-    for radius, depth in lower:
+    for radius, depth, contact in lower:
         for angle in angles:
             p = cut(angle, radius, depth)
-            hit = radial_point(Vector((p.x, 0.43, p.z)), axis, surfaces, 0.010)
+            hit = ear_surface(p, 0.008)
             if hit is not None:
-                p.y = min(p.y, hit.y)
+                p.y = min(p.y + (hit.y - p.y) * contact, hit.y)
             points.append(p)
-    outline = [(0.99, 0.006), (1.0, 0.020), (0.96, 0.032), (0.74, 0.052), (0.29, 0.064)]
+    outline = [(0.99, 0.006), (1.0, 0.018), (0.96, 0.030), (0.74, 0.047), (0.29, 0.058)]
     points.extend(cut(angle, radius, depth) for radius, depth in outline for angle in angles)
     count = len(angles)
     end = count * (len(lower) + len(outline) - 1)
-    faces = [tuple(reversed(range(count)))]
+    seat_center = ear_surface(center, 0.008)
+    if seat_center is None:
+        raise RuntimeError("Y2K Pod seat has no ear surface")
+    seat_index = len(points)
+    points.append(seat_center)
+    faces = [(seat_index, (j + 1) % count, j) for j in range(count)]
     faces.extend((i + j, i + (j + 1) % count, i + count + (j + 1) % count, i + count + j)
                  for i in range(0, end, count) for j in range(count))
     faces.append(tuple(range(end, end + count)))
@@ -161,27 +168,31 @@ def stem_earbud(side, anchor, surfaces, casing, metal, rubber, mesh, tube, bead)
     suffix = 'L' if side > 0 else 'R'
     name = "Y2KPod" + suffix
     points = raise_contact_vertices(points, faces, surfaces, lambda _: axis, name)
+    for point in (*points[:count], points[seat_index]):
+        hit = ear_surface(point, 0)
+        if hit is None or hit.y - point.y > 0.024:
+            raise RuntimeError(f"{name} inner seat lost contact with the concha")
     pod = mesh(name + "Shell", points, faces, rubber)
     pod.data.materials.append(metal)
     pod.data.materials.append(casing)
-    for face in pod.data.polygons[1:]:
-        ring = (face.index - 1) // count
+    for face in pod.data.polygons[count:]:
+        ring = (face.index - count) // count
         if ring >= len(lower) - 1:
             face.material_index = 1 if ring in (len(lower) - 1, len(lower)) else 2
 
     # The stem follows the outer lobe, leaving the piercing below and inboard.
-    root = cut(-0.71, 0.64, 0.043)
-    low = root + Vector((side * 0.085, -0.053, -0.129))
-    stem = [root, root.lerp(low, 0.28) + Vector((side * 0.005, -0.004, 0)), root.lerp(low, 0.76), low]
+    root = cut(-0.77, 0.60, 0.038)
+    low = root + Vector((side * 0.083, -0.037, -0.100))
+    stem = [root, root.lerp(low, 0.28) + Vector((side * 0.003, -0.003, 0)), root.lerp(low, 0.76), low]
     stem_mesh = tube(name + "Stem", stem, lambda t: 0.023 - 0.011 * t, segs=16, mat=metal)
     cap = bead(name + "Mic", low, (0.013, 0.012, 0.011), rubber)
     spine = [root.lerp(low, t) + Vector((0, -(0.024 - 0.011 * t), 0)) for t in (0.31, 0.52, 0.77, 0.88)]
     trim = tube(name + "StemInlay", spine, lambda t: 0.0045 + 0.0035 * sin(t * tau / 2),
                 segs=10, mat=casing)
 
-    vent_start = cut(0.05, 0.30, 0.065)
-    vent_end = cut(0.65, 0.64, 0.056)
+    vent_start = cut(0.05, 0.30, 0.059)
+    vent_end = cut(0.65, 0.64, 0.051)
     vent = tube(name + "Vent", [vent_start, vent_start.lerp(vent_end, 0.5), vent_end],
                 lambda t: 0.005 + 0.003 * sin(t * tau / 2), segs=12, mat=rubber)
-    marker = bead(name + "Indicator", cut(2.05, 0.47, 0.061), (0.007, 0.004, 0.007), metal)
+    marker = bead(name + "Indicator", cut(2.05, 0.47, 0.055), (0.007, 0.004, 0.007), metal)
     return [pod, stem_mesh, cap, trim, vent, marker]
