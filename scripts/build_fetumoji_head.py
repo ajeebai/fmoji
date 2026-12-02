@@ -853,8 +853,8 @@ for o in [teeth_upper_obj, gum_upper_obj]:
 for o in [teeth_lower_obj, gum_lower_obj]:
     is_gum = o == gum_lower_obj
     for v in o.data.vertices:
-        v.co.z += 0.022
-        v.co.y += 0.016 + (0.037 if is_gum else 0.0)
+        v.co.z += 0.022 + (0.012 if is_gum else 0.0)
+        v.co.y += 0.016 + (0.014 if is_gum else 0.0)
     o.data.update()
 
 for v in tongue_obj.data.vertices:
@@ -1087,10 +1087,32 @@ tongue_ao = compute_bvh_ao(tongue_obj, max_dist=0.35)
 # fill. Keep their deep, inward-facing portion in the same matte lining.
 for face in head_obj.data.polygons:
     center = face.center
-    if (any(is_inner_v[i] for i in face.vertices) and abs(center.x) < 0.295
+    inner_turn = (any(is_inner_v[i] for i in face.vertices) and abs(center.x) < 0.295
             and MOUTH_Z - 0.15 < center.z < MOUTH_Z + 0.15
-            and center.y > MOUTH_Y + 0.078 and face.normal.y > -0.48):
+            and center.y > MOUTH_Y + 0.078 and face.normal.y > -0.48)
+    lower_floor = (min(mouth_transition_dist.get(i, 9) for i in face.vertices) <= 3
+                   and abs(center.x) < 0.34 and MOUTH_Z - 0.31 < center.z < MOUTH_Z + 0.005
+                   and center.y > MOUTH_Y + 0.073 and (face.normal.z > 0.17 or face.normal.y > 0.06))
+    rear_floor = (abs(center.x) < 0.32 and MOUTH_Z - 0.33 < center.z < MOUTH_Z - 0.087
+                  and MOUTH_Y + 0.55 < center.y < MOUTH_Y + 1.18
+                  and face.normal.y < -0.27)
+    inner_corner = (min(mouth_transition_dist.get(i, 9) for i in face.vertices) <= 3
+                    and abs(center.z - MOUTH_Z) < 0.045 and 0.165 < abs(center.x) < 0.28
+                    and center.y > MOUTH_Y + 0.105 and abs(face.normal.x) > 0.78
+                    and center.x * face.normal.x < 0)
+    if inner_turn or lower_floor or rear_floor or inner_corner:
         inner_mouth_face_idx.add(face.index)
+
+# Fade the mouth lining at the shared lip seam. The dark paint starts past
+# the lip roll, even on the narrow triangles that swing into view on wide vowels.
+lining_verts = {i for face in head_obj.data.polygons if face.index in inner_mouth_face_idx for i in face.vertices}
+outer_verts = {i for face in head_obj.data.polygons if face.index not in inner_mouth_face_idx for i in face.vertices}
+lining_seam = lining_verts & outer_verts
+soft_lining = {}
+for i in lining_seam:
+    p = head_obj.data.vertices[i].co
+    if abs(p.x) < 0.31 and abs(p.z - MOUTH_Z) < 0.19 and p.y < MOUTH_Y + 0.18:
+        soft_lining[i] = 0.92 * (1 - smoothstep(MOUTH_Y + 0.058, MOUTH_Y + 0.18, p.y))
 
 def set_vertex_colors(mesh_obj, color_fn, attr_name="Color"):
     mesh = mesh_obj.data
@@ -1106,12 +1128,14 @@ def head_vcol(vi, co, poly_idx):
     ao = head_ao[vi]
     if poly_idx in inner_mouth_face_idx:
         # Deep velvety obsidian-maroon wet mouth interior (rich darkness behind teeth & fangs!)
-        depth = max(0.0, min(1.0, (co.y - (-1.56)) / 0.34))
-        lit = ((1.0 - depth) ** 2.6) * (0.14 + 0.86 * ao)
-        r = 0.003 + 0.058 * lit
-        g = 0.001 + 0.009 * lit
-        b = 0.002 + 0.014 * lit
-        return (r, g, b)
+        depth = smoothstep(MOUTH_Y + 0.04, MOUTH_Y + 0.24, co.y)
+        lit = (1 - depth) ** 4 * (0.17 + 0.83 * ao)
+        dark = (0.0006 + 0.022 * lit, 0.00012 + 0.004 * lit, 0.00027 + 0.007 * lit)
+        seam = soft_lining.get(vi, 0.0)
+        if not seam:
+            return dark
+        skin = head_vcol(vi, co, -1)
+        return tuple(a * (1-seam) + b * seam for a,b in zip(dark,skin))
     else:
         shadow = 1.0 - ao
         r = 1.0 - 0.17 * shadow
@@ -1273,9 +1297,9 @@ mat_mouth_in = bpy.data.materials.new("MouthInterior")
 mat_mouth_in.use_nodes = True
 bsdf_m = mat_mouth_in.node_tree.nodes.get("Principled BSDF")
 if bsdf_m:
-    bsdf_m.inputs["Roughness"].default_value = 0.34
+    bsdf_m.inputs["Roughness"].default_value = 0.93
     if "Coat Weight" in bsdf_m.inputs:
-        bsdf_m.inputs["Coat Weight"].default_value = 0.55
+        bsdf_m.inputs["Coat Weight"].default_value = 0.0
 connect_vcol_to_mat(mat_mouth_in, (1.0, 1.0, 1.0))
 
 head_obj.data.materials.clear()
@@ -1298,6 +1322,10 @@ if bsdf_mv:
 
 mouth_dome_obj.data.materials.clear()
 mouth_dome_obj.data.materials.append(mat_mouth_void)
+
+lower_gum_mat = gum_lower_obj.data.materials[0].copy()
+lower_gum_mat.name = "LowerGumMat"
+gum_lower_obj.data.materials[0] = lower_gum_mat
 
 mat_teeth = bpy.data.materials.new("TeethMat")
 mat_teeth.use_nodes = True
@@ -1525,6 +1553,10 @@ def fn_jaw_open(i, p):
         w_up = ellip_weight(p, Vector((0.0, MOUTH_Y, MOUTH_Z + 0.037)), 0.24, 0.20, 0.091)
         roll = w_up * (1.0 - w / 0.16)
         delta += Vector((0.0, 0.032 * roll, 0.056 * roll))
+    if i in lining_verts and i not in outer_verts and abs(p.z - MOUTH_Z) < 0.13:
+        corner = smoothstep(0.13, 0.25, abs(p.x)) * (1 - smoothstep(0.27, 0.36, abs(p.x)))
+        depth = 1 - smoothstep(MOUTH_Y + 0.08, MOUTH_Y + 0.23, p.y)
+        delta.y += 0.065 * depth * corner
     return delta
 
 add_head_sk("jawOpen", fn_jaw_open, smooth_passes=4)
@@ -1714,7 +1746,7 @@ for lower_obj in [teeth_lower_obj, gum_lower_obj]:
         if lower_obj == teeth_lower_obj:
             # Reveal the tips only as the jaw opens. The roots stay inside the chin.
             tip = smoothstep(15.55, 15.61, p.z) * smoothstep(0.17, 0.09, abs(p.x))
-            sk_j.data[i].co.z += 0.091 * tip
+            sk_j.data[i].co.z += 0.025 * tip
         sk_l.data[i].co = p + Vector((+0.09, 0.0, 0.0))
         sk_r.data[i].co = p + Vector((-0.09, 0.0, 0.0))
         sk_sl.data[i].co = Vector((p.x * (1.0 + 0.04 * wl), p.y - 0.010 * wl, p.z + 0.014 * wl))
@@ -1725,6 +1757,9 @@ for lower_obj in [teeth_lower_obj, gum_lower_obj]:
 
 tongue_obj.shape_key_add(name="Basis", from_mix=False)
 sk_tg_jaw = tongue_obj.shape_key_add(name="jawOpen", from_mix=False)
+sk_tg_left = tongue_obj.shape_key_add(name="jawLeft", from_mix=False)
+sk_tg_right = tongue_obj.shape_key_add(name="jawRight", from_mix=False)
+sk_tg_funnel = tongue_obj.shape_key_add(name="mouthFunnel", from_mix=False)
 sk_tg_out = tongue_obj.shape_key_add(name="tongueOut", from_mix=False)
 sk_tg_speech = tongue_obj.shape_key_add(name="speechTongue", from_mix=False)
 sk_tg_jaw.value = sk_tg_out.value = sk_tg_speech.value = 0.0
@@ -1735,8 +1770,10 @@ tg_y_front = min(tg_ys)
 
 for i, v in enumerate(tongue_obj.data.vertices):
     rel = v.co - JAW_PIVOT
-    tg_rot = Matrix.Rotation(math.radians(JAW_OPEN_DEG * 0.72), 3, 'X')
-    sk_tg_jaw.data[i].co = JAW_PIVOT + (tg_rot @ rel) + Vector((0.0, -0.015, -0.010))
+    sk_tg_jaw.data[i].co = JAW_PIVOT + (jaw_rot @ rel) + Vector((0.0, 0.019, 0.004))
+    sk_tg_left.data[i].co = v.co + Vector((0.09, 0, 0))
+    sk_tg_right.data[i].co = v.co + Vector((-0.09, 0, 0))
+    sk_tg_funnel.data[i].co = Vector((v.co.x * 0.90, v.co.y + 0.032, v.co.z - 0.004))
 
     t_tip = max(0.0, min(1.0, (tg_y_back - v.co.y) / max(1e-4, tg_y_back - tg_y_front)))
     ext_y = -0.418 * smoothstep(0.04, 0.94, t_tip)
@@ -1920,6 +1957,23 @@ def join_to_group(group_name, objs):
         o.parent = grp
     acc_groups[group_name] = [grp] + objs
     return grp
+
+costume = runpy.run_path(str(ROOT / "scripts" / "costume_geometry.py"))
+costume_pivots = costume["make_costumes"](
+    EYE_L, eye_l_obj.location, eye_radii, MOUTH_Z, crown_seat, contact_surfaces,
+    contact["radial_point"], contact["raise_contact_vertices"],
+    make_acc_mat, wardrobe["mesh_object"], create_tube, wardrobe["bead"], join_to_group,
+)
+costume_failures = {}
+for name in ("Acc_Vandal", "Acc_PiratePatch", "Acc_Scouter", "Acc_PerchDevil"):
+    hits = [part.name for part in acc_groups[name][1:]
+            if any(fit["tree_for"]([part], {}).overlap(skin) for skin in contact_surfaces)]
+    if hits:
+        costume_failures[name] = hits
+    else:
+        print(f"{name} fit: no head intersections in {len(contact_surfaces)} poses")
+if costume_failures:
+    raise RuntimeError(f"Costume intersections: {costume_failures}")
 
 # --- ACCESSORY 1: SCULPTED APPLE STUDIO ROUND GLASSES (CENTERED ON EYES & EAR ROOTS!) ---
 g_round_parts = []
@@ -2250,7 +2304,7 @@ join_to_group("Acc_Beanie", beanie_parts)
 edition = json.loads((ROOT / "src" / "wardrobeEdition.json").read_text())
 cloth_items = {key: item for key, item in edition["headwear"].items() if item.get("mount") != "saddle"}
 hat_groups = wardrobe["make_hats"](
-    cloth_items, beanie_center, contact_surfaces, make_acc_mat, join_to_group, headwear_pattern["make_shell"],
+    cloth_items, beanie_center, contact_surfaces, make_acc_mat, join_to_group, headwear_pattern["make_shell"], create_tube,
 )
 saddle_items = [item for item in edition["headwear"].values() if item.get("mount") == "saddle"]
 keepsakes["make_headwear"](
@@ -2937,6 +2991,14 @@ key_pivot.location = (key_origin - head_center) * scale
 all_acc_objs.append(key_pivot)
 for part in key_grip:
     swing_parents[part] = key_pivot, key_origin
+for name, group, moving, origin in costume_pivots:
+    pivot = bpy.data.objects.new(name, None)
+    bpy.context.scene.collection.objects.link(pivot)
+    pivot.parent = group
+    pivot.location = (origin - head_center) * scale
+    all_acc_objs.append(pivot)
+    for part in moving:
+        swing_parents[part] = pivot, origin
 for swing in pendulums:
     group = swing["group"]
     suffix = "L" if swing["origin"].x > 0 else "R"

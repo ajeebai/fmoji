@@ -70,6 +70,7 @@ CAPS = {
     "beret": ((0.34, 0.025, 0, 0.25, "button"), "#4b3047", "#af869e", 0.96),
     "sailor": ((0.055, 0.105, 0, 0.04, "double"), "#17294d", "#203d68", 0.86),
     "rally": ((0.072, 0.16, 0.53, 0.00, "stripe"), "#490f20", "#fff1dd", 0.80),
+    "snapback": ((0.074, 0.148, 0.42, 0.00, "record"), "#202139", "#c8ddf2", 0.84),
     "hood": ((0.055, 0.10, 0, 0.04, "plain"), "#372220", "#e2bd8b", 0.49),
     "newsboy": ((0.27, 0.045, 0.24, -0.04, "button"), "#3b2826", "#d6a478", 0.92),
     "visor": ((0.008, 0, 0.65, 0.00, "plain"), "#21413a", "#d3ef78", 0.66),
@@ -86,7 +87,7 @@ def linear_rgb(hex_color):
     return tuple(c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4 for c in rgb)
 
 
-def make_hats(edition, center, surfaces, material, join, make_shell):
+def make_hats(edition, center, surfaces, material, join, make_shell, tube):
     for product in edition.values():
         group, style = product["group"], product["profile"]
         profile, hem_color, accent_color, roughness = CAPS[style]
@@ -117,6 +118,13 @@ def make_hats(edition, center, surfaces, material, join, make_shell):
                     vertex.co.z += side * vertex.co.x * 0.38
                 crown_trim(shape)
             crown_trim(bead(group + "WrapKnot", tip + Vector((0, -0.045, 0.054)), (0.084, 0.075, 0.075), piping))
+        elif detail == "record":
+            center_badge = fore + Vector((0.0, -0.012, 0.053))
+            parts.append(bead(group + "Record", center_badge, (0.061, 0.021, 0.061), binding))
+            for radius in (0.021, 0.042, 0.052):
+                points = [center_badge + Vector((radius*math.cos(i*math.tau/36), -0.017,
+                                                   radius*math.sin(i*math.tau/36))) for i in range(36)]
+                parts.append(tube(group + "RecordGroove", points, 0.0038, segs=6, mat=piping, closed=True))
         elif detail in {"petal", "medal"}:
             for i in range(5 if detail == "petal" else 1):
                 angle = i * math.tau / 5

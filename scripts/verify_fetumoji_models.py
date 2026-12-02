@@ -59,6 +59,13 @@ def verify_models(output):
     gem_names = [name for name in acc_nodes if name.startswith("FaceGem_")]
     require(len(gem_names) == 10, "The face gem set is incomplete")
     require("speechTongue" in morphs(head, head_nodes["Tongue"]), "Tongue is missing its speech shape")
+    require({"jawLeft", "jawRight", "mouthFunnel"} <= morphs(head, head_nodes["Tongue"]),
+            "The tongue must track the lower jaw and rounded vowels")
+    require(any(m["name"] == "LowerGumMat" for m in head["materials"]), "The lower gum needs its dark lining material")
+    for part in ("PirateLeatherCup", "VandalBandanaPanel", "VandalKnot", "ScouterDisplay", "ScouterCeramicReceiver", "DevilPerchedFoot"):
+        require("mesh" in acc_nodes.get(part, {}), f"{part} is missing from the costume wardrobe")
+    for pivot in ("DevilBodyPivot", "DevilTailPivot"):
+        require(acc_nodes.get(pivot, {}).get("children"), f"{pivot} needs articulated geometry")
     catalog = json.loads((Path(__file__).resolve().parents[1] / "src" / "wardrobeEdition.json").read_text())
     for products in catalog.values():
         for item in products.values():
@@ -119,7 +126,7 @@ def verify_models(output):
             motion = node.get("extras", {}).get("pendulum", [])
             require(node.get("children") and len(motion) == 2 and 0 < motion[1] <= 0.15,
                     f"{group} needs a fitted {side} pivot")
-    print("Verified speech morphs, accessory fit, and jewelry pivots.")
+    print("Verified jaw morphs, fitted wardrobe geometry, and accessory pivots.")
 
 
 if __name__ == "__main__":

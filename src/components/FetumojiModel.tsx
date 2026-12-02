@@ -16,6 +16,7 @@ import {
   createAcetateTextures,
   createAcousticMeshTextures,
   createBandageTextures,
+  createBandanaPrint,
   createBrushedMetalTextures,
   createWoolFiberTextures,
   createMarblePearlTextures,
@@ -30,11 +31,13 @@ import { AnimeFxProps } from './AnimeFxProps'
 import { BubbleGum } from './BubbleGum'
 import { Butterfly } from './Butterfly'
 import { Cigar } from './Cigar'
+import { IdeaBulb } from './IdeaBulb'
+import { PowerAura } from './PowerAura'
 import { BUBBLE_DURATION, createBubbleActing, sampleBubble } from './accessoryActing'
 import type { ButterflyActing, CigarActing } from './accessoryActing'
 
-const HEAD_MODEL_URL = '/models/fetumoji_head.glb?v=25'
-export const ACCESSORIES_MODEL_URL = '/models/fetumoji_accessories.glb?v=38'
+const HEAD_MODEL_URL = '/models/fetumoji_head.glb?v=29'
+export const ACCESSORIES_MODEL_URL = '/models/fetumoji_accessories.glb?v=41'
 
 interface FetumojiModelProps {
   config: MemojiConfig
@@ -63,6 +66,12 @@ interface Spring1D {
 }
 
 type FaceFit = { skin: number; patch: number; gems: number; brow: number }
+
+const FOCUSED_ANGER: BlendshapeMap = {
+  browDownLeft: 0.98, browDownRight: 0.93, eyeSquintLeft: 0.62, eyeSquintRight: 0.60,
+  noseSneerLeft: 0.56, noseSneerRight: 0.39, mouthFrownLeft: 0.46, mouthFrownRight: 0.52,
+  jawOpen: 0.05, speechSeal: 0.78,
+}
 
 type RigidSkinAnchor = {
   object: THREE.Object3D
@@ -141,6 +150,9 @@ export function FetumojiModel({
   const cigarTime = useRef(0)
   const butterflyActing = useRef<ButterflyActing>({ position: new THREE.Vector3(), attention: 0 })
   const butterflyFocus = useRef(0)
+  const ideaNotice = useRef(0)
+  const auraCharge = useRef(0)
+  const devilClock = useRef(0)
   const glance = useMemo(() => new THREE.Vector3(), [])
   const keyMotion = useRef({ equipped: false, speaking: false, trigger: -1, angle: 0, goal: 0 })
   const blinkTimerRef = useRef(3.2)
@@ -173,6 +185,7 @@ export function FetumojiModel({
       acetate: createAcetateTextures(),
       mesh: createAcousticMeshTextures(),
       bandage: createBandageTextures(),
+      bandana: createBandanaPrint(),
     }),
     []
   )
@@ -400,34 +413,50 @@ export function FetumojiModel({
         }
       } else if (orig.name === 'BlackAnimojiEye') {
         phys.vertexColors = false
-        phys.color.set('#08090f')
-        phys.roughness = 0.073
+        phys.color.set('#090a11')
+        phys.roughness = 0.164
         phys.metalness = 0.02
         phys.ior = 1.54
         phys.clearcoat = 1.0
-        phys.clearcoatRoughness = 0.050
-        phys.envMapIntensity = 0.85
-        phys.customProgramCacheKey = () => 'fetumoji-eye-studio'
+        phys.clearcoatRoughness = 0.067
+        phys.envMapIntensity = 1.02
+        phys.customProgramCacheKey = () => 'fetumoji-eye-iris-cornea'
         phys.onBeforeCompile = (shader) => {
-          // Retain a little of the studio fill so the lacquer has a readable edge.
-          shader.fragmentShader = shader.fragmentShader.replace(
+          shader.vertexShader = shader.vertexShader.replace('#include <common>',
+            '#include <common>\nvarying vec3 eyeLocal;').replace('#include <begin_vertex>',
+            '#include <begin_vertex>\neyeLocal = position;')
+          shader.fragmentShader = shader.fragmentShader.replace('#include <common>',
+            '#include <common>\nvarying vec3 eyeLocal;').replace(
+            '#include <color_fragment>',
+            `#include <color_fragment>
+            vec3 gazeSurface = normalize(eyeLocal * vec3(1.05, 1.12, 0.86));
+            float irisRadius = length(gazeSurface.xy - vec2(0.0, 0.014));
+            float azimuth = atan(gazeSurface.y, gazeSurface.x);
+            float iris = smoothstep(0.295, 0.420, irisRadius) *
+              (1.0 - smoothstep(0.72, 0.82, irisRadius)) * smoothstep(0.10, 0.52, gazeSurface.z);
+            float fibres = 0.75 + 0.14 * sin(66.0 * azimuth + 7.0 * irisRadius) +
+              0.10 * sin(43.0 * azimuth - irisRadius * 17.0);
+            float lowerIris = 0.58 + 0.42 * smoothstep(0.03, 0.60, -gazeSurface.y);
+            diffuseColor.rgb += vec3(0.014, 0.021, 0.033) * iris * fibres * lowerIris;
+            diffuseColor.rgb *= mix(0.48, 1.0, smoothstep(0.30, 0.49, irisRadius));`
+          ).replace(
             '#include <lights_fragment_maps>',
             `#include <lights_fragment_maps>
-            radiance *= mix( 0.05, 1.0, smoothstep( 2.4, 4.8, max( radiance.r, max( radiance.g, radiance.b ) ) ) );
+            radiance *= mix(0.24, 0.91, smoothstep(0.88, 4.6, max(radiance.r, max(radiance.g, radiance.b))));
             #ifdef USE_CLEARCOAT
-              clearcoatRadiance *= mix( 0.035, 1.0, smoothstep( 2.4, 4.8, max( clearcoatRadiance.r,
+              clearcoatRadiance *= mix( 0.16, 1.0, smoothstep( 1.05, 4.8, max( clearcoatRadiance.r,
                 max( clearcoatRadiance.g, clearcoatRadiance.b ) ) ) );
             #endif`
           )
         }
       } else if (orig.name === 'MouthInterior') {
-        phys.color.set('#420b16')
-        phys.roughness = 0.78
+        phys.color.set('#ffffff')
+        phys.roughness = 0.96
         phys.metalness = 0.0
         phys.clearcoat = 0.0
-        phys.specularIntensity = 0.13
+        phys.specularIntensity = 0.0
         phys.envMapIntensity = 0.0
-        phys.side = THREE.DoubleSide
+        phys.side = THREE.FrontSide
       } else if (orig.name === 'MouthVoidMat') {
         phys.vertexColors = false
         phys.color.set('#090205')
@@ -439,9 +468,10 @@ export function FetumojiModel({
         phys.side = THREE.DoubleSide
       } else if (orig.name === 'TongueMat') {
         phys.color.set('#df5a73')
-        phys.roughness = 0.34
-        phys.clearcoat = 0.34
-        phys.clearcoatRoughness = 0.19
+        phys.roughness = 0.41
+        phys.clearcoat = 0.23
+        phys.clearcoatRoughness = 0.25
+        phys.specularIntensity = 0.57
         phys.sheen = 0.4
         phys.sheenColor = new THREE.Color('#ffacc0')
         phys.bumpMap = tongueBump
@@ -457,6 +487,12 @@ export function FetumojiModel({
         phys.roughness = 0.26
         phys.clearcoat = 0.72
         phys.clearcoatRoughness = 0.16
+      } else if (orig.name === 'LowerGumMat') {
+        phys.color.set('#300b14')
+        phys.roughness = 0.80
+        phys.clearcoat = 0.0
+        phys.specularIntensity = 0.05
+        phys.envMapIntensity = 0.10
       }
 
       materials[key] = phys
@@ -648,6 +684,28 @@ export function FetumojiModel({
                 phys.sheen = phys.roughness > 0.7 ? 0.62 : 0.18
                 phys.sheenRoughness = 0.83
               }
+              if (m.name === 'Acc_VandalShell') {
+                phys.color.set('#ffffff')
+                phys.map = accTextures.bandana.map ?? null
+                phys.bumpMap = accTextures.mesh.bumpMap ?? null
+                phys.bumpScale = 0.005
+                phys.side = THREE.DoubleSide
+              } else if (m.name === 'Acc_DevilEyes') {
+                phys.emissive.set('#ff071d')
+                phys.emissiveIntensity = 0.85
+              } else if (m.name === 'Acc_PiratePatchFrame') {
+                phys.bumpMap = accTextures.bandage.bumpMap ?? null
+                phys.bumpScale = 0.004
+              } else if (m.name === 'Acc_ScoutGlass') {
+                phys.transparent = true
+                phys.opacity = 0.55
+                phys.depthWrite = false
+                phys.emissive.set('#198f28')
+                phys.emissiveIntensity = 0.16
+              } else if (m.name === 'Acc_ScoutReadout') {
+                phys.emissive.set('#74fc7a')
+                phys.emissiveIntensity = 0.65
+              }
             } else if (m.name === 'AccLensClear') {
               phys.transparent = true
               phys.opacity = 0.22
@@ -753,6 +811,8 @@ export function FetumojiModel({
     return {
       groups, pendulums, materials, morphMeshes, skinAnchors, softCrowns,
       windKey: accScene.getObjectByName('WindUpKeyPivot'),
+      devilBody: accScene.getObjectByName('DevilBodyPivot'),
+      devilTail: accScene.getObjectByName('DevilTailPivot'),
       rotation: new THREE.Quaternion(), offset: new THREE.Vector3(),
     }
   }, [accScene, accTextures])
@@ -797,6 +857,9 @@ export function FetumojiModel({
       Acc_Shades: config.eyewear === 'shades',
       Acc_StarShades: config.eyewear === 'starShades',
       Acc_Visor: config.eyewear === 'visor',
+      Acc_PiratePatch: config.eyewear === 'piratePatch',
+      Acc_Scouter: config.eyewear === 'scouter',
+      Acc_Vandal: config.vandalMask,
       Acc_NosePatch: config.nosePatch,
       Acc_FaceGems: config.faceGems,
       Acc_BrowBar: config.browBar,
@@ -805,6 +868,7 @@ export function FetumojiModel({
       Acc_Crown: config.headwear === 'crown',
       Acc_Beanie: config.headwear === 'beanie',
       Acc_Halo: config.headwear === 'halo',
+      Acc_PerchDevil: config.headwear === 'perchDevil',
       Acc_EarStuds: config.earrings === 'studs',
       Acc_EarCuffs: config.earrings === 'earCuffs',
       Acc_EarHoops: config.earrings === 'hoops',
@@ -896,6 +960,8 @@ export function FetumojiModel({
     accRefs.materials.AccWindKeyBrass?.color.set(config.headwearColor)
     const frame = EDITION_EYEWEAR.find(({ id }) => id === config.eyewear)
     if (frame) accRefs.materials[`${frame.product[0]}Frame`]?.color.set(config.eyewearColor)
+    accRefs.materials.Acc_PiratePatchFrame?.color.set(config.eyewearColor)
+    if (config.eyewear === 'scouter') accRefs.materials.Acc_ScouterFrame?.color.set(config.eyewearColor)
 
     const headAccMat = accRefs.materials['AccHeadPrimary']
     if (headAccMat) {
@@ -924,6 +990,7 @@ export function FetumojiModel({
     config.skinNormalScale,
     config.eyewear,
     config.eyewearColor,
+    config.vandalMask,
     config.nosePatch,
     config.nosePatchColor,
     config.faceGems,
@@ -941,7 +1008,7 @@ export function FetumojiModel({
   ])
 
   // Spring-driven expressions, skin attachments and earrings.
-  useFrame((_, delta) => {
+  useFrame(({ clock }, delta) => {
     if (captureRef.current.freezePose) return
     const dt = Math.min(delta, 0.035)
 
@@ -955,6 +1022,8 @@ export function FetumojiModel({
     const presence = speechDrive?.presence?.()
     const speechActive = Boolean(speech || presence)
     const speechMix = presence?.weight ?? 1
+    const angry = auraCharge.current = damp(auraCharge.current, config.powerAura && !isLive ? 1 : 0, 7, elapsed)
+    const covered = config.vandalMask || config.powerAura
 
     const gum = bubbleMotion.current
     if (!config.bubbleGum) {
@@ -962,7 +1031,7 @@ export function FetumojiModel({
       gum.time = BUBBLE_DURATION
     } else {
       if (!gum.equipped || gum.trigger !== bubbleTriggerCount) gum.pending = true
-      if (speechActive || isLive) {
+      if (speechActive || isLive || covered) {
         gum.time = BUBBLE_DURATION
       } else if (gum.pending) {
         gum.pending = false
@@ -974,21 +1043,22 @@ export function FetumojiModel({
     gum.equipped = config.bubbleGum
     gum.trigger = bubbleTriggerCount
     sampleBubble(gum.time, bubbleActing)
-    gumInflation.current = config.bubbleGum && isLive && !speechActive && (activeShapes.jawOpen ?? 0) < 0.24
+    gumInflation.current = config.bubbleGum && !covered && isLive && !speechActive && (activeShapes.jawOpen ?? 0) < 0.24
       ? smoothstep(activeShapes.cheekPuff ?? 0, 0.36, 0.92) : bubbleActing.fill
     const bubble = bubbleActing
 
     const butterfly = butterflyActing.current
-    const attention = config.butterfly && !speechActive && !isLive ? butterfly.attention * (1 - bubble.weight) : 0
+    const attention = config.butterfly && !speechActive && !isLive ? butterfly.attention * (1 - bubble.weight) * (1 - angry) : 0
     butterflyFocus.current = damp(butterflyFocus.current, attention, 5.1, elapsed)
     const interest = !speechActive && !isLive ? butterflyFocus.current : 0
+    const idea = config.ideaBulb && !speechActive && !isLive ? ideaNotice.current * (1 - bubble.weight) * (1 - angry) : 0
 
     const mouthMotion = Math.max(activeShapes.jawOpen ?? 0, activeShapes.tongueOut ?? 0,
       activeShapes.mouthPucker ?? 0, activeShapes.mouthFunnel ?? 0, smile * 0.82,
       activeShapes.mouthStretchLeft ?? 0, activeShapes.mouthStretchRight ?? 0)
     const restingSeal = REST_SEAL * (1 - smoothstep(mouthMotion, 0.03, 0.25))
     const cigar = cigarActing.current
-    cigar.visible = config.cigar && !speechActive && mouthMotion < 0.34 && gum.time >= BUBBLE_DURATION &&
+    cigar.visible = config.cigar && !covered && !speechActive && mouthMotion < 0.34 && gum.time >= BUBBLE_DURATION &&
       gumInflation.current < 0.06
     const holdingCigar = cigar.visible && !isLive
     cigarTime.current = holdingCigar ? (cigarTime.current + elapsed) % 7.6 : 0
@@ -1017,6 +1087,24 @@ export function FetumojiModel({
     key.equipped = equipped
     key.speaking = Boolean(speech)
     key.trigger = presetTriggerCount
+
+    if (config.headwear === 'perchDevil' && accRefs.devilBody && accRefs.devilTail) {
+      const time = devilClock.current += elapsed
+      const twitch = Math.pow(Math.max(0, Math.sin(time * 2.03 - 1.8)), 8)
+      accRefs.devilBody.rotation.set(0.042 * Math.sin(time * 2.4), 0.14 * Math.sin(time * 1.26), 0.035 * Math.sin(time * 1.7))
+      accRefs.devilTail.rotation.set(0.16 * Math.sin(time * 3.6), -0.13 + 0.27 * Math.sin(time * 2.05), 0.30 * twitch)
+      const eyes = accRefs.materials.Acc_DevilEyes
+      if (eyes) {
+        const beat = time % 3.8
+        const blink = smoothstep(beat, 2.73, 2.82) * (1 - smoothstep(beat, 2.86, 3.0))
+        eyes.emissiveIntensity = (1 - blink) * (0.90 + 0.23 * twitch)
+        eyes.color.setRGB(0.85 * (1 - blink) + 0.004, 0.004, 0.015 * (1 - blink) + 0.004)
+      }
+    }
+    const readout = accRefs.materials.Acc_ScoutReadout
+    if (readout && config.eyewear === 'scouter') {
+      readout.emissiveIntensity = 0.55 + 0.32 * Math.sin(clock.elapsedTime * 4.3) ** 6
+    }
 
     const closedSum = speechEyes ? speechEyes.blink * 2 : (
       (activeShapes['eyeBlinkLeft'] ?? 0) +
@@ -1066,6 +1154,7 @@ export function FetumojiModel({
         if (!speechActive && !isLive) {
           if (name === 'browInnerUp') target = Math.max(target, interest * 0.23, bubble.lift)
           if (name === 'browOuterUpRight') target = Math.max(target, interest * 0.26)
+          if (name === 'browOuterUpLeft') target = Math.max(target, idea * 0.48)
           if (name === 'eyeWideLeft' || name === 'eyeWideRight') {
             target = Math.max(target, interest * 0.16 * (1 - closedSum * 0.5), bubble.recoil * 0.18)
           }
@@ -1092,11 +1181,14 @@ export function FetumojiModel({
         if (name === 'speechSeal') {
           target = Math.max(target, restingSeal, gumInflation.current * 0.78, cigar.grip * 0.82)
         }
+        if (angry > 0.001 && (movesMouth || name.startsWith('brow') || name.startsWith('eye') || name.startsWith('noseSneer'))) {
+          target = lerp(target, isBlink ? blinkAmountRef.current : FOCUSED_ANGER[name] ?? 0, angry)
+        }
         if (speech && movesMouth) {
           target = THREE.MathUtils.lerp(target, isSpeechChannel(name) ? speech[name] : 0, speechMix)
         }
         if (name === 'jawOpen' && !speech) {
-          const tOut = (activeShapes['tongueOut'] ?? 0) * (1 - bubble.weight)
+          const tOut = (activeShapes['tongueOut'] ?? 0) * (1 - bubble.weight) * (1 - angry)
           if (tOut > 0.05) {
             target = Math.max(target, tOut * 0.66)
           }
@@ -1171,9 +1263,9 @@ export function FetumojiModel({
       const hDamp = isLive ? 24 : 17.5
       const pitch = lerp(targetPitch, presence?.pitch ?? targetPitch, speechMix) +
         (speech?.jawOpen ?? 0) * 0.039 * speechMix - interest * butterfly.position.y * 0.23 +
-        bubble.focus * 0.068 - bubble.recoil * 0.093 + cigar.draw * 0.016
+        bubble.focus * 0.068 - bubble.recoil * 0.093 + cigar.draw * 0.016 + angry * 0.075 - idea * 0.048
       const rx = stepSpring(pitchSpring.current, pitch, hStiff, hDamp, dt)
-      const yaw = lerp(targetYaw, presence?.yaw ?? targetYaw, speechMix) + interest * butterfly.position.x * 0.24
+      const yaw = lerp(targetYaw, presence?.yaw ?? targetYaw, speechMix) + interest * butterfly.position.x * 0.24 + idea * 0.068
       const roll = lerp(targetRoll, presence?.roll ?? targetRoll, speechMix) + interest * 0.07 + cigar.grip * 0.035
       const ry = stepSpring(yawSpring.current, yaw, hStiff, hDamp, dt)
       const rz = stepSpring(rollSpring.current, roll, hStiff, hDamp, dt)
@@ -1229,6 +1321,8 @@ export function FetumojiModel({
       idleX = lerp(idleX, clamp(Math.atan2(glance.x, depth) * 1.42, -1, 1), interest * 0.83)
       idleY = lerp(idleY, clamp(Math.atan2(glance.y + 0.20, depth) * 1.33, -1, 1), interest * 0.81)
     }
+    idleX = lerp(idleX * (1 - angry * 0.85), 0.66, idea * 0.72)
+    idleY = lerp(idleY * (1 - angry * 0.78), 0.77, idea * 0.72)
     const gazeX = lerp(idleX, speechEyes?.x ?? idleX, speechMix)
     const gazeY = lerp(idleY, speechEyes?.y ?? idleY, speechMix)
 
@@ -1264,11 +1358,13 @@ export function FetumojiModel({
         <Cigar skin={headRefs.skin} acting={cigarActing} captureRef={captureRef} />
       )}
       <AnimeFxProps
-        fxType={fxType}
+        fxType={config.powerAura && fxType === 'anger' ? 'none' : fxType}
         visible
         triggerCount={presetTriggerCount}
       />
     </group>
+    {config.powerAura && <PowerAura captureRef={captureRef} />}
+    {config.ideaBulb && <IdeaBulb captureRef={captureRef} notice={ideaNotice} />}
     {config.butterfly && <Butterfly acting={butterflyActing} captureRef={captureRef} />}
   </>
 }

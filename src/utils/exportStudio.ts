@@ -1,8 +1,7 @@
 import { studioBackdrop } from './color'
 
 /**
- * Wraps a transparent PNG data URL in a crisp Apple iMessage / vinyl die-cut
- * white sticker outline + soft studio drop shadow.
+ * Trims a transparent render and traces its solid silhouette in white.
  */
 export async function applyDieCutStickerOutline(
   transparentPngUrl: string,
@@ -13,55 +12,49 @@ export async function applyDieCutStickerOutline(
   await img.decode()
   const w = img.width
   const h = img.height
-  const pad = outlinePx * 2 + 12
+  const pad = outlinePx + 8
 
-  // Step 1: Build crisp solid-white silhouette of the character
   const maskCanvas = document.createElement('canvas')
   maskCanvas.width = w
   maskCanvas.height = h
-  const mctx = maskCanvas.getContext('2d')!
+  const mctx = maskCanvas.getContext('2d', { willReadFrequently: true })!
   mctx.drawImage(img, 0, 0)
-  mctx.globalCompositeOperation = 'source-in'
-  mctx.fillStyle = '#ffffff'
-  mctx.fillRect(0, 0, w, h)
+  const mask = mctx.getImageData(0, 0, w, h)
+  let left = w, top = h, right = -1, bottom = -1
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const i = 4 * (y * w + x)
+      const alpha = mask.data[i + 3]
+      if (alpha > 4) {
+        left = Math.min(left, x)
+        top = Math.min(top, y)
+        right = Math.max(right, x)
+        bottom = Math.max(bottom, y)
+      }
+      mask.data[i] = mask.data[i + 1] = mask.data[i + 2] = 255
+      mask.data[i + 3] = (alpha - 116) * 2.4
+    }
+  }
+  if (right < left) return transparentPngUrl
+  mctx.putImageData(mask, 0, 0)
 
-  // Step 2: Dilate the white silhouette radially onto an intermediate outline layer
+  const cropW = right - left + 1
+  const cropH = bottom - top + 1
   const outCanvas = document.createElement('canvas')
-  outCanvas.width = w + pad * 2
-  outCanvas.height = h + pad * 2
+  outCanvas.width = cropW + pad * 2
+  outCanvas.height = cropH + pad * 2
   const octx = outCanvas.getContext('2d')!
 
-  const outlineLayer = document.createElement('canvas')
-  outlineLayer.width = outCanvas.width
-  outlineLayer.height = outCanvas.height
-  const lctx = outlineLayer.getContext('2d')!
-
-  const steps = 28
-  for (let i = 0; i < steps; i++) {
-    const a = (i / steps) * Math.PI * 2
-    const ox = Math.cos(a) * outlinePx
-    const oy = Math.sin(a) * outlinePx
-    lctx.drawImage(maskCanvas, pad + ox, pad + oy)
+  octx.drawImage(maskCanvas, pad - left, pad - top)
+  for (const [radius, steps] of [[0.33, 20], [0.66, 36], [1, 56]]) {
+    for (let i = 0; i < steps; i++) {
+      const angle = i / steps * Math.PI * 2
+      const x = pad - left + radius * outlinePx * Math.cos(angle)
+      const y = pad - top + radius * outlinePx * Math.sin(angle)
+      octx.drawImage(maskCanvas, x, y)
+    }
   }
-  // Mid-ring fill ensures solid gapless stroke even on thin gold hoops or crown tips
-  for (let i = 0; i < 12; i++) {
-    const a = (i / 12) * Math.PI * 2
-    lctx.drawImage(
-      maskCanvas,
-      pad + Math.cos(a) * (outlinePx * 0.5),
-      pad + Math.sin(a) * (outlinePx * 0.5)
-    )
-  }
-
-  // Step 3: Draw outline with subtle soft sticker elevation shadow, then crisp character on top!
-  octx.save()
-  octx.shadowColor = 'rgba(0, 0, 0, 0.22)'
-  octx.shadowBlur = Math.max(12, outlinePx * 1.1)
-  octx.shadowOffsetY = Math.max(4, outlinePx * 0.35)
-  octx.drawImage(outlineLayer, 0, 0)
-  octx.restore()
-
-  octx.drawImage(img, pad, pad)
+  octx.drawImage(img, pad - left, pad - top)
   return outCanvas.toDataURL('image/png')
 }
 

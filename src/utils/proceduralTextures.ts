@@ -33,6 +33,53 @@ function finalizeTex(
   return tex
 }
 
+export function createBandanaPrint(): PBRTextureSet {
+  const canvas = document.createElement('canvas')
+  canvas.width = 768
+  canvas.height = 384
+  const ctx = canvas.getContext('2d')!
+  ctx.fillStyle = '#65182b'
+  ctx.fillRect(0, 0, canvas.width, canvas.height)
+  const random = makeSeededRand(718)
+  for (let i = 0; i < 36000; i++) {
+    ctx.fillStyle = i % 2 ? '#ffd1b01a' : '#22060f35'
+    ctx.fillRect(random() * 768, random() * 384, 1.8, 1.1)
+  }
+  for (let row = -1; row < 5; row++) {
+    for (let col = -1; col < 9; col++) {
+      const x = (col + (row % 2) * 0.5) * 101
+      const y = row * 103 + 47
+      ctx.save()
+      ctx.translate(x, y)
+      ctx.rotate((col % 2 ? -1 : 1) * 0.48)
+      ctx.strokeStyle = '#d9ab91'
+      ctx.lineWidth = 2.4
+      ctx.beginPath()
+      ctx.moveTo(0, 26)
+      ctx.bezierCurveTo(-35, 24, -29, -12, 0, -27)
+      ctx.bezierCurveTo(-5, -7, 19, -5, 21, 8)
+      ctx.bezierCurveTo(22, 20, 12, 28, 0, 26)
+      ctx.stroke()
+      ctx.beginPath()
+      ctx.moveTo(2, 18)
+      ctx.bezierCurveTo(-20, 12, -14, -3, -3, -13)
+      ctx.bezierCurveTo(-4, 2, 12, 1, 12, 10)
+      ctx.quadraticCurveTo(10, 18, 2, 18)
+      ctx.stroke()
+      ctx.fillStyle = '#ecd2aa'
+      for (const [dx, dy] of [[0,10], [37,0], [-37,0], [32,28], [-32,-30]]) {
+        ctx.beginPath()
+        ctx.ellipse(dx, dy, 2.5, 4.6, 0.4, 0, Math.PI * 2)
+        ctx.fill()
+      }
+      ctx.restore()
+    }
+  }
+  const texture = finalizeTex(canvas, 1, 1, true)
+  texture.flipY = false
+  return { map: texture }
+}
+
 /**
  * Derives realistic micro-roughness & micro-specular maps directly from the project's
  * `/textures/micro_normal.jpg` so skin roughness and specular sparkles respond organically

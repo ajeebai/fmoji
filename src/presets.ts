@@ -88,6 +88,9 @@ export const DEFAULT_CONFIG: MemojiConfig = {
   bubbleGum: false,
   cigar: false,
   butterfly: false,
+  powerAura: false,
+  ideaBulb: false,
+  vandalMask: false,
   bgMode: 'studio',
   bgColor: '#f2f3f7',
   lighting: 'apple',
@@ -139,6 +142,24 @@ export const TATTOO_SWATCHES = [
 
 /** One-click curated showcase looks (all preserving the locked Porcelain skin recipe!) */
 export const STYLE_VIBES: StyleVibe[] = [
+  { id: 'backbeat', label: 'Backbeat Rapper', emoji: '🎙️', presetId: 'smirk', patch: {
+    headwear: 'backbeatCap', headwearColor: '#312a47', eyewear: 'oval', eyewearColor: '#262137',
+    earrings: 'chainLink', hardwareFinish: 'silver', bgColor: '#d8c7e8', lighting: 'pearlescent',
+  } },
+  { id: 'vandal', label: 'Vandal', emoji: '🥷', presetId: 'angry', patch: {
+    vandalMask: true, headwear: 'beanie', headwearColor: '#302e3e', beanieTrimColor: '#211f2e',
+    earrings: 'safetyPin', hardwareFinish: 'silver', bgColor: '#d4cdc1',
+  } },
+  { id: 'blackwater', label: 'Blackwater Pirate', emoji: '🏴‍☠️', presetId: 'smirk', patch: {
+    eyewear: 'piratePatch', eyewearColor: '#3a2624', headwear: 'atelierCap', headwearColor: '#472e3d',
+    earrings: 'hoops', hardwareFinish: 'silver', bgColor: '#adccd0',
+  } },
+  { id: 'badAdvice', label: 'Bad Advice', emoji: '😈', presetId: 'smirk', patch: {
+    headwear: 'perchDevil', ideaBulb: true, bgColor: '#e7d8e8',
+  } },
+  { id: 'overcharge', label: 'Overcharge', emoji: '⚡', presetId: 'angry', patch: {
+    eyewear: 'scouter', eyewearColor: '#cbcfc0', powerAura: true, bgColor: '#31384f',
+  } },
   {
     id: 'pure',
     label: 'Pure',

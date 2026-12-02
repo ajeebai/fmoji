@@ -3,6 +3,7 @@ import type { Page } from '@playwright/test'
 import type { RootState } from '@react-three/fiber'
 import type { Mesh } from 'three'
 import { fileURLToPath } from 'node:url'
+import { readFile } from 'node:fs/promises'
 
 declare global {
   interface Window {
@@ -10,7 +11,6 @@ declare global {
     testFace: boolean
     testCameraDenied: boolean
     capturedStill?: { morph: number; cameraX: number }
-    greetingAudio?: HTMLMediaElement
   }
 }
 
@@ -581,122 +581,91 @@ test('chrome hardware, the wind-up key and Accessories persist with saved looks'
   }
 })
 
-test('the greeting leads with gaze and clears the mouth for speech', async ({ page }) => {
+test('the costume outfits, power aura, idea and scouter work together', async ({ page }) => {
   await instrumentScene(page)
-  await page.addInitScript(() => {
-    localStorage.setItem('fetumoji.studio', JSON.stringify({
-      version: 1, current: { config: { butterfly: true, cigar: true } },
-    }))
-    const play = HTMLMediaElement.prototype.play
-    HTMLMediaElement.prototype.play = function () {
-      if (!this.src.endsWith('/speech/greeting-performance.wav')) return play.call(this)
-      return play.call(this).then(() => {
-        this.pause()
-        this.currentTime = 0.55
-        window.greetingAudio = this
-      })
-    }
-  })
   await page.goto('/')
   await waitForModel(page)
   const pick = (name: string) => page.getByRole('button', { name, exact: true })
-  await page.waitForFunction(() => window.studioTest.scene.getObjectByName('Cigar')?.visible)
-  await pick('Speech').click()
-  await pick('Mute audio').click()
-  await pick('Play greeting').click()
-  const frame = () => page.evaluate(() => {
-    const { scene } = window.studioTest
-    const skin = scene.getObjectByName('FetumojiHead_1') as Mesh
-    const morph = (name: string) => skin.morphTargetInfluences![skin.morphTargetDictionary![name]]
-    return {
-      gaze: scene.getObjectByName('EyeLeft')!.rotation.y,
-      yaw: scene.getObjectByName('FetumojiRig')!.rotation.y,
-      jaw: morph('jawOpen'),
-      seal: morph('speechSeal'),
-      curve: morph('eyeBlinkLeftCurve'),
-      muted: window.greetingAudio?.muted,
-      cigarVisible: scene.getObjectByName('Cigar')!.visible,
-    }
+  const visible = (name: string) => page.waitForFunction(
+    (nodeName) => window.studioTest.scene.getObjectByName(nodeName)?.visible, name,
+  )
+  await expect(pick('Speech')).toHaveCount(0)
+  await pick('Outfits').click()
+  await pick('Backbeat Rapper').click()
+  await visible('Acc_BackbeatCap')
+  await visible('Acc_Oval')
+  await visible('Acc_ChainLink')
+  await pick('Vandal').click()
+  await visible('Acc_Vandal')
+  await pick('Blackwater Pirate').click()
+  await visible('Acc_PiratePatch')
+  await pick('Bad Advice').click()
+  await visible('Acc_PerchDevil')
+  await visible('IdeaBulb')
+  await page.waitForFunction(() => {
+    const tail = window.studioTest.scene.getObjectByName('DevilTailPivot')
+    return tail && Math.abs(tail.rotation.y) > 0.15
   })
-  const seek = (time: number) => page.evaluate((t) => { window.greetingAudio!.currentTime = t }, time)
-  await expect.poll(async () => (await frame()).muted).toBe(true)
-  await expect.poll(async () => (await frame()).gaze).toBeGreaterThan(0.04)
-  await expect.poll(async () => Math.abs((await frame()).yaw)).toBeLessThan(0.04)
-  await seek(0.952)
-  await expect.poll(async () => (await frame()).curve).toBeGreaterThan(0.4)
-  await seek(1.94)
-  await expect.poll(async () => (await frame()).jaw).toBeGreaterThan(0.055)
-  await expect.poll(async () => (await frame()).cigarVisible).toBe(false)
-  await pick('Mute audio').click()
-  await expect.poll(async () => (await frame()).muted).toBe(false)
-  await seek(2.30)
-  await expect.poll(async () => (await frame()).jaw).toBeGreaterThan(0.15)
-  await seek(4.94)
-  await expect.poll(async () => (await frame()).seal).toBeGreaterThan(0.73)
-  await expect.poll(async () => (await frame()).jaw).toBeLessThan(0.02)
-  await pick('Stop greeting').click()
-  await expect(pick('Play greeting')).toBeEnabled()
-  await expect.poll(async () => (await frame()).cigarVisible).toBe(true)
+
+  await pick('Eyewear').click()
+  await pick('DBZ Scouter').click()
+  await visible('Acc_Scouter')
+  await pick('Accessories').click()
+  await pick('Super Saiyan 2 Aura').click()
+  await visible('SuperSaiyanAura')
+  await page.waitForFunction(() => {
+    const skin = window.studioTest.scene.getObjectByName('FetumojiHead_1') as Mesh
+    return skin.morphTargetInfluences![skin.morphTargetDictionary!.browDownLeft] > 0.84
+  })
+  await pick('Super Saiyan 2 Aura').click()
+  await page.waitForFunction(() => {
+    const skin = window.studioTest.scene.getObjectByName('FetumojiHead_1') as Mesh
+    return !window.studioTest.scene.getObjectByName('SuperSaiyanAura') &&
+      skin.morphTargetInfluences![skin.morphTargetDictionary!.browDownLeft] < 0.42
+  })
+  const stored = await page.evaluate(() => JSON.parse(localStorage.getItem('fetumoji.studio')!).current)
+  expect(stored.config).toMatchObject({ headwear: 'perchDevil', eyewear: 'scouter', powerAura: false, ideaBulb: true })
+  expect(stored.presetId).toBe('smirk')
 })
 
-test('speech follows audio time, including closures, lip contact, seeking and stop', async ({ page }) => {
+test('die-cut stickers have white outlines and transparent margins', async ({ page }) => {
   await instrumentScene(page)
   await page.goto('/')
   await waitForModel(page)
-  await page.getByRole('button', { name: 'Speech', exact: true }).click()
-  await expect(page.getByRole('button', { name: 'Play speech', exact: true })).toBeEnabled()
-  const speech = page.getByRole('slider', { name: 'Speech position', exact: true })
-  await expect(speech).toBeEnabled()
-
-  const morph = (name: string, minimum: number, maximum = 1.06, objectName = 'FetumojiHead_1') => page.waitForFunction(([key, lo, hi, object]) => {
-    const mesh = window.studioTest.scene.getObjectByName(object) as Mesh
-    const weight = mesh.morphTargetInfluences![mesh.morphTargetDictionary![key]]
-    return weight >= lo && weight <= hi
-  }, [name, minimum, maximum, objectName] as const)
-
-  await page.getByRole('button', { name: 'Sleepy', exact: true }).click()
-  await morph('eyeSleepyLeft', 0.85)
-  await expect(page.getByLabel('Speech sample').locator('option')).toHaveCount(12)
-  await speech.fill('0.61')
-  await morph('eyeSleepyLeft', 0, 0.04)
-  await page.waitForFunction(() => (window.studioTest.scene.getObjectByName('EyeLeft')?.rotation.y ?? 0) > 0.05)
-  await speech.fill('1.37')
-  await morph('eyeBlinkLeft', 0.75)
-  await speech.fill('1.77')
-  await page.waitForFunction(() => (window.studioTest.scene.getObjectByName('EyeLeft')?.rotation.y ?? 0) < -0.045)
-
-  await speech.fill('0.14')
-  await morph('speechSeal', 0.99)
-  await morph('jawOpen', 0, 0.025)
-  await speech.fill('1.01')
-  await morph('speechBite', 0.96)
-  await morph('speechSeal', 0, 0.025)
-
-  await page.locator('audio').evaluate((audio) => { audio.playbackRate = 0.5 })
-  await page.getByRole('button', { name: 'Play speech', exact: true }).click()
-  await page.waitForFunction(() => {
-    const audio = document.querySelector('audio')
-    return audio && !audio.paused && audio.currentTime > 1.02
-  })
-  await page.getByRole('button', { name: 'Pause speech', exact: true }).click()
-  await expect(page.getByRole('button', { name: 'Play speech', exact: true })).toBeEnabled()
-  await page.getByRole('button', { name: 'Stop speech', exact: true }).click()
-  await expect(speech).toHaveValue('0')
-  await morph('speechBite', 0, 0.025)
-  await morph('eyeSleepyLeft', 0.85)
-  await page.getByRole('button', { name: 'M / B / P', exact: true }).click()
-  await morph('speechSeal', 0.99)
-  await page.getByRole('button', { name: 'TH', exact: true }).click()
-  await morph('speechTongue', 0.81, 0.84, 'Tongue')
-  await morph('jawOpen', 0.23, 0.25)
-
-  await page.getByRole('button', { name: 'Play speech', exact: true }).click()
-  await expect(page.getByRole('button', { name: 'Pause speech', exact: true })).toBeVisible()
-  const audio = await page.locator('audio').elementHandle()
-  await page.getByRole('button', { name: 'Headwear', exact: true }).click()
-  expect(await audio.evaluate((element) => element.paused)).toBe(true)
+  await page.getByRole('button', { name: 'Export formats', exact: true }).click()
+  const [download] = await Promise.all([
+    page.waitForEvent('download'),
+    page.getByRole('button', { name: /Die-Cut Sticker/ }).click(),
+  ])
+  expect(download.suggestedFilename()).toMatch(/diecut\.png$/)
+  const png = (await readFile((await download.path())!)).toString('base64')
+  const result = await page.evaluate(async (base64) => {
+    const image = new Image()
+    image.src = 'data:image/png;base64,' + base64
+    await image.decode()
+    const canvas = document.createElement('canvas')
+    canvas.width = image.width
+    canvas.height = image.height
+    const ctx = canvas.getContext('2d')!
+    ctx.drawImage(image, 0, 0)
+    const leftColumn = ctx.getImageData(0, 0, 4, canvas.height).data
+    const row = ctx.getImageData(0, Math.round(canvas.height * 0.5), canvas.width, 1).data
+    const marginClear = leftColumn.every((value, index) => index % 4 !== 3 || value === 0)
+    let firstWhite = -1
+    for (let i = 0; i < row.length; i += 4) {
+      if (row[i+3] > 8) {
+        firstWhite = i / 4
+        break
+      }
+    }
+    const edge = row.slice(firstWhite*4, firstWhite*4+4)
+    const solidWhite = Array.from({ length: 9 }, (_, n) => row.slice((firstWhite+n+3)*4,(firstWhite+n+4)*4))
+      .filter((pixel) => pixel.every((value) => value >= 250)).length
+    return { marginClear, edge: [...edge.slice(0,3)], solidWhite, shadowVisible: window.studioTest.scene.getObjectByName('StudioContactShadow')?.visible }
+  }, png)
+  expect(result).toMatchObject({ marginClear: true, edge: [255,255,255], shadowVisible: true })
+  expect(result.solidWhite).toBeGreaterThanOrEqual(6)
 })
-
 
 test('the expanded wardrobe equips real catalog pieces and separates a face tap from orbit drag', async ({ page }) => {
   await instrumentScene(page)

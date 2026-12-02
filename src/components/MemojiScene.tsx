@@ -68,6 +68,7 @@ function CameraAndExportRig({
   cameraViewTrigger,
   pfpCircleRef,
   bgColor,
+  powerAura,
   captureRef,
   onRegisterExporter,
 }: {
@@ -75,6 +76,7 @@ function CameraAndExportRig({
   cameraViewTrigger: number
   pfpCircleRef: React.RefObject<HTMLDivElement> | null
   bgColor: string
+  powerAura: boolean
   captureRef: React.MutableRefObject<SceneCaptureState>
   onRegisterExporter: (exporter: SceneExporter) => void
 }) {
@@ -92,7 +94,7 @@ function CameraAndExportRig({
       const { width, height } = size
       if (!width || !height) return
       const aspectMargin = Number(getComputedStyle(gl.domElement).getPropertyValue('--avatar-aspect-margin')) || 0.84
-      const studioZoom = Math.min(1, width / (height * aspectMargin))
+      const studioZoom = Math.min(1, width / (height * aspectMargin)) * (powerAura ? 0.85 : 1)
       const circle = pfpCircleRef?.current?.getBoundingClientRect()
       camera.zoom = studioZoom
       if (circle && circle.width > 0) {
@@ -115,7 +117,7 @@ function CameraAndExportRig({
     const observer = new ResizeObserver(applyFraming)
     observer.observe(frame.parentElement ?? frame)
     return () => observer.disconnect()
-  }, [camera, gl, pfpCircleRef, size])
+  }, [camera, gl, pfpCircleRef, powerAura, size])
 
   useEffect(() => {
     if (cameraViewTrigger > 0) animGoalRef.current = new THREE.Vector3(...CAMERA_POSITIONS[cameraView])
@@ -137,6 +139,9 @@ function CameraAndExportRig({
         const prevPR = gl.getPixelRatio()
         const prevClearAlpha = gl.getClearAlpha()
         const prevBg = scene.background
+        const backdropShadow = scene.getObjectByName('StudioContactShadow')
+        const prevShadowVisibility = backdropShadow?.visible
+        const prevShadows = gl.shadowMap.enabled
         const targetPR = Math.min(3, Math.max(prevPR, opts?.scale ?? 2))
         let rawUrl: string | null
         let strokePx = 0
@@ -145,6 +150,8 @@ function CameraAndExportRig({
         hideGizmo(true)
         try {
           scene.background = null
+          if (backdropShadow && !opts?.squarePfp) backdropShadow.visible = false
+          if (opts?.dieCutOutline) gl.shadowMap.enabled = false
           gl.setClearAlpha(0)
           gl.setPixelRatio(targetPR)
           gl.render(scene, camera)
@@ -160,6 +167,8 @@ function CameraAndExportRig({
           gl.setPixelRatio(prevPR)
           gl.setClearAlpha(prevClearAlpha)
           scene.background = prevBg
+          if (backdropShadow) backdropShadow.visible = prevShadowVisibility ?? true
+          gl.shadowMap.enabled = prevShadows
           hideGizmo(false)
           gl.render(scene, camera)
         }
@@ -544,14 +553,10 @@ export function MemojiScene({
         />
 
         {/* Buoyant floating studio shadow well below the chin (generous airy gap above floor!) */}
-        <ContactShadows
-          position={[0, -1.38, 0]}
-          opacity={0.19}
-          scale={4.2}
-          blur={3.2}
-          far={2.7}
-          resolution={compact ? 256 : 512}
-        />
+        <group name="StudioContactShadow">
+          <ContactShadows position={[0, -1.38, 0]} opacity={0.19} scale={4.2}
+            blur={3.2} far={2.7} resolution={compact ? 256 : 512} />
+        </group>
       </Suspense>
 
       <CameraAndExportRig
@@ -559,6 +564,7 @@ export function MemojiScene({
         cameraViewTrigger={cameraViewTrigger}
         pfpCircleRef={pfpCircleRef}
         bgColor={config.bgColor}
+        powerAura={config.powerAura}
         captureRef={captureRef}
         onRegisterExporter={onRegisterExporter}
       />

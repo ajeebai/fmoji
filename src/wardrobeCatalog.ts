@@ -17,6 +17,7 @@ export const HEADWEAR = [
   EDITION_HEADWEAR[0],
   { id: 'windUpKey', label: 'Wind-up Key', icon: '🗝️', product: ['Acc_WindUpKey'], color: '#b98c54' },
   { id: 'crown', label: 'Royal Crown', icon: '👑', product: ['Acc_Crown'] },
+  { id: 'perchDevil', label: 'Perch Devil', icon: '😈', product: ['Acc_PerchDevil'] },
   { id: 'halo', label: 'Halo', icon: '😇', product: ['Acc_Halo'] },
   ...EDITION_HEADWEAR.slice(1),
 ] as const
@@ -28,6 +29,8 @@ export const EYEWEAR = [
   { id: 'shades', label: 'Tortoise Shades', icon: '🕶️', product: ['Acc_Shades'] },
   { id: 'starShades', label: 'Star Shades', icon: '🌟', product: ['Acc_StarShades'] },
   { id: 'visor', label: 'Cyber Visor', icon: '🥽', product: ['Acc_Visor'] },
+  { id: 'piratePatch', label: 'Pirate Eye Patch', icon: '🏴‍☠️', product: ['Acc_PiratePatch'], color: '#3a2624' },
+  { id: 'scouter', label: 'DBZ Scouter', icon: '🟢', product: ['Acc_Scouter'], color: '#cbcfc0' },
   ...EDITION_EYEWEAR,
 ] as const
 
@@ -44,6 +47,7 @@ export const JEWELRY = [
 export const EARBUDS = { id: 'earbuds', label: 'Y2K Pods', icon: '🎧', product: ['Acc_Headphones'], color: '#a9baf4' } as const
 
 export const FACE_DETAILS = [
+  { id: 'vandalMask', label: 'Vandal Bandana', icon: '🥷', product: ['Acc_Vandal'] },
   { id: 'nosePatch', label: 'Band-Aid', icon: '🩹', product: ['Acc_NosePatch'] },
   { id: 'faceGems', label: 'Face Gems', icon: '💎', product: ['Acc_FaceGems'] },
   { id: 'browBar', label: 'Enamel Brow Bar', icon: '✨', product: ['Acc_BrowBar'] },

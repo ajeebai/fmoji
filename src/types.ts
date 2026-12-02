@@ -88,6 +88,9 @@ export interface MemojiConfig {
   bubbleGum: boolean
   cigar: boolean
   butterfly: boolean
+  powerAura: boolean
+  ideaBulb: boolean
+  vandalMask: boolean
   bgMode: BackdropMode
   bgColor: string
   lighting: LightingPreset

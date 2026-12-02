@@ -376,7 +376,7 @@ export default function App() {
     showToast('Saved 360° turntable video')
   })
 
-  const canShuffleFace = !igPreview && activeCategory !== 'tattoos' && activeCategory !== 'speech' && !tracker.isActive && !tracker.isLoading
+  const canShuffleFace = !igPreview && activeCategory !== 'tattoos' && !tracker.isActive && !tracker.isLoading
 
   return (
     <div
@@ -593,7 +593,7 @@ export default function App() {
                   <ImageIcon className="h-4 w-4 text-[#007AFF]" />
                   <div>
                     <div>Transparent PNG</div>
-                    <div className="text-[10px] text-[#86868B]">2× Hi-Res alpha sticker</div>
+                    <div className="text-[10px] text-[#86868B]">2× Hi-Res alpha PNG</div>
                   </div>
                 </button>
 
@@ -749,11 +749,7 @@ export default function App() {
         onClearTattoos={handleClearTattoos}
         onUndoTattoo={handleUndoTattoo}
         canUndoTattoo={tattooHistory.length > 0}
-        speechRef={speechRef}
         onPuff={handleBlowBubble}
-        onSpeechAudition={() => {
-          if (tracker.isActive || tracker.isLoading) tracker.stop()
-        }}
         drawerRef={drawerRef}
       />
     </div>

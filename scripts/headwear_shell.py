@@ -180,7 +180,10 @@ def make_shell(name, center, surfaces, fabric, hem_material, accent, *, profile,
         ring = []
         for i in range(cols):
             a = (i / cols + 0.5) % 1.0 - 0.5
-            bill = peak * bump(a / (0.19 if visor or style == "rally" else 0.176))
+            if style == "snapback":
+                a = i / cols - 0.5
+            bill_span = 0.107 if style == "snapback" else (0.19 if visor or style == "rally" else 0.176)
+            bill = peak * bump(a / bill_span)
             shell_point = points[count + i].lerp(points[i], mix)
             if reach == 0.0:
                 ring.append(i)
@@ -189,6 +192,8 @@ def make_shell(name, center, surfaces, fabric, hem_material, accent, *, profile,
             shell_point -= Vector((0, 0, 0.008 * math.sin(mix * math.pi)))
             shell_point += radial * (0.005 * math.sin(mix * math.pi))
             brim_axis = Vector((radial.x * 0.27, -1, -0.16 - abs(radial.x) * 0.08))
+            if style == "snapback":
+                brim_axis = direction(i * math.tau / cols, -0.025)
             if style in ("alpine", "petal"):
                 brim_axis = direction(i * math.tau / cols, -0.08)
                 if style == "alpine":
@@ -202,6 +207,8 @@ def make_shell(name, center, surfaces, fabric, hem_material, accent, *, profile,
         for i in range(cols):
             n = (i + 1) % cols
             front = min(i, cols - i) < 0.19 * cols
+            if style == "snapback":
+                front = abs(i - cols/2) < 0.18 * cols
             top_side = round_index < 3
             material = 0 if top_side and ((peak and front) or style in ("alpine", "petal")) else 1
             face((previous[n], previous[i], ring[i], ring[n]), material)

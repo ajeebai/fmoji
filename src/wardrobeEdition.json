@@ -3,6 +3,7 @@
     "feltBeret": {"label":"Felt Beret","icon":"🟣","group":"Acc_FeltBeret","color":"#4e344d","profile":"beret"},
     "watchCap": {"label":"Sailor Cap","icon":"⚓","group":"Acc_WatchCap","color":"#f1e5cd","profile":"sailor"},
     "rallyCap": {"label":"Rally Cap","icon":"🧢","group":"Acc_RallyCap","color":"#9d3236","profile":"rally"},
+    "backbeatCap": {"label":"Backbeat Snapback","icon":"🧢","group":"Acc_BackbeatCap","color":"#312a47","profile":"snapback"},
     "dockCap": {"label":"Flight Hood","icon":"✈","group":"Acc_DockCap","color":"#88472f","profile":"hood"},
     "newsboy": {"label":"Newsboy","icon":"🟤","group":"Acc_Newsboy","color":"#735747","profile":"newsboy"},
     "courtCap": {"label":"Court Visor","icon":"🎾","group":"Acc_CourtCap","color":"#416f5d","profile":"visor"},

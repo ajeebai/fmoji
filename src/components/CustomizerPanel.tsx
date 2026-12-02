@@ -28,9 +28,7 @@ import {
 } from '../types'
 import { EARBUDS, EYEWEAR, FACE_DETAILS, HEADWEAR, JEWELRY } from '../wardrobeCatalog'
 import { SavedLooks } from './SavedLooks'
-import { SpeechPanel } from './SpeechPanel'
 import { StudioColorPicker } from './StudioColorPicker'
-import type { SpeechDrive } from '../speech/visemes'
 
 export type CategoryId =
   | 'vibes'
@@ -40,7 +38,6 @@ export type CategoryId =
   | 'jewelry'
   | 'accessories'
   | 'face'
-  | 'speech'
 
 interface CustomizerPanelProps {
   config: MemojiConfig
@@ -65,8 +62,6 @@ interface CustomizerPanelProps {
   onClearTattoos: () => void
   onUndoTattoo: () => void
   canUndoTattoo: boolean
-  speechRef: React.MutableRefObject<SpeechDrive | null>
-  onSpeechAudition: () => void
   onPuff: () => void
   drawerRef?: RefObject<HTMLElement>
 }
@@ -79,7 +74,6 @@ const CATEGORIES: { id: CategoryId; label: string }[] = [
   { id: 'accessories', label: 'Accessories' },
   { id: 'tattoos', label: 'Tattoos' },
   ...(import.meta.env.DEV ? [{ id: 'face', label: 'Face' } as const] : []),
-  { id: 'speech', label: 'Speech' },
 ]
 
 function SwatchRow({
@@ -214,8 +208,6 @@ export function CustomizerPanel({
   onClearTattoos,
   onUndoTattoo,
   canUndoTattoo,
-  speechRef,
-  onSpeechAudition,
   onPuff,
   drawerRef,
 }: CustomizerPanelProps) {
@@ -527,7 +519,7 @@ export function CustomizerPanel({
                     />
                   ))}
                 </div>
-                {config.headwear !== 'none' && (
+                {config.headwear !== 'none' && config.headwear !== 'perchDevil' && (
                   <div className="flex items-center gap-3">
                     <span className="text-[11px] font-semibold uppercase tracking-wider text-[#86868B]">
                       Color
@@ -646,11 +638,15 @@ export function CustomizerPanel({
                     }} />
                   <WardrobeTile label="Cigar" icon="🎬" active={config.cigar}
                     onClick={() => onChangeConfig({ cigar: !config.cigar })} />
+                  <WardrobeTile label="Super Saiyan 2 Aura" icon="⚡" active={config.powerAura}
+                    onClick={() => onChangeConfig({ powerAura: !config.powerAura })} />
+                  <WardrobeTile label="Idea Bulb" icon="💡" active={config.ideaBulb}
+                    onClick={() => onChangeConfig({ ideaBulb: !config.ideaBulb })} />
                   <WardrobeTile label="Butterfly" icon="🦋" active={config.butterfly}
                     onClick={() => onChangeConfig({ butterfly: !config.butterfly })} />
                 </div>
                 <div className="flex flex-wrap gap-2">
-                  {config.bubbleGum && (
+                  {config.bubbleGum && !config.vandalMask && !config.powerAura && (
                     <button type="button" onClick={onPuff}
                       className="rounded-full bg-[#F2F2F7] px-3 py-1.5 text-xs font-semibold text-[#3A3A3C]">
                       Blow a bubble
@@ -660,7 +656,6 @@ export function CustomizerPanel({
               </div>
             )}
 
-            {activeCategory === 'speech' && <SpeechPanel driveRef={speechRef} onAudition={onSpeechAudition} />}
 
           </div>
         </div>
