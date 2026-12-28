@@ -1,8 +1,7 @@
-import { useEffect, useRef } from 'react'
-import { useFrame } from '@react-three/fiber'
-import { useGLTF } from '@react-three/drei'
+import { loadPiece, finishPiece } from '../src/components/useOutfit'
+import { DEFAULT_CONFIG } from '../src/presets'
 import * as THREE from 'three'
-import { EARBUDS, EYEWEAR, FACE_DETAILS, HEADWEAR, JEWELRY } from '../wardrobeCatalog'
+import { EARBUDS, EYEWEAR, FACE_DETAILS, HEADWEAR, JEWELRY } from '../src/wardrobeCatalog'
 
 type CatalogItem = { id: string; product?: readonly string[] }
 const groups: [string, readonly CatalogItem[]][] = [
@@ -28,34 +27,19 @@ const catalogColors: Record<string, Record<string, string>> = {
 const resolution = 120
 const mismatchedPairs = new Set(['jewelry-lostKeys', 'jewelry-laundryDay', 'jewelry-rainCheck'])
 
-export function WardrobeThumbnails({ modelUrl, onThumbnail }: {
-  modelUrl: string
-  onThumbnail: (key: string, image: string) => void
-}) {
-  const { scene: source } = useGLTF(modelUrl, '/draco/')
-  const queue = useRef(0)
-  const target = useRef<THREE.WebGLRenderTarget | null>(null)
-
-  useEffect(() => {
-    const texture = new THREE.WebGLRenderTarget(resolution, resolution)
-    target.current = texture
-    return () => {
-      target.current = null
-      texture.dispose()
-    }
-  }, [])
-
-  useFrame(({ gl }) => {
-    if (!target.current || queue.current >= products.length || gl.getContext().isContextLost()) return
-    const { key, names } = products[queue.current++]
+// Offline catalog pass. Nothing here runs in the studio.
+export async function renderWardrobe() {
+  const gl = new THREE.WebGLRenderer({ alpha: true })
+  const target = new THREE.WebGLRenderTarget(resolution, resolution)
+  const images: Record<string, string> = {}
+  for (const { key, names } of products) {
     const gear = new THREE.Group()
     for (const name of names) {
-      const object = source.getObjectByName(name)
-      if (object) {
-        const clone = object.clone()
-        clone.visible = true
-        gear.add(clone)
-      }
+      const piece = await loadPiece(name)
+      finishPiece(piece, DEFAULT_CONFIG)
+      const object = piece.scene.getObjectByName(name)
+      if (!object) throw new Error('Missing wardrobe mesh ' + name)
+      gear.add(object.clone())
     }
     const jewelry = key.startsWith('jewelry-')
     const headwear = key.startsWith('headwear-')
@@ -85,7 +69,7 @@ export function WardrobeThumbnails({ modelUrl, onThumbnail }: {
     } else {
       bounds.setFromObject(gear, true)
     }
-    if (bounds.isEmpty()) return
+    if (bounds.isEmpty()) throw new Error('Empty bounds for ' + key)
 
     const materials = new Map<THREE.MeshStandardMaterial, THREE.MeshStandardMaterial>()
     const colors = catalogColors[key]
@@ -128,11 +112,11 @@ export function WardrobeThumbnails({ modelUrl, onThumbnail }: {
     const previousClearAlpha = gl.getClearAlpha()
     const pixels = new Uint8Array(resolution * resolution * 4)
     try {
-      gl.setRenderTarget(target.current)
+      gl.setRenderTarget(target)
       gl.setClearColor(0, 0)
       gl.clear()
       gl.render(scene, camera)
-      gl.readRenderTargetPixels(target.current, 0, 0, resolution, resolution, pixels)
+      gl.readRenderTargetPixels(target, 0, 0, resolution, resolution, pixels)
     } finally {
       gl.setRenderTarget(savedTarget)
       gl.setClearColor(previousClearColor, previousClearAlpha)
@@ -142,7 +126,7 @@ export function WardrobeThumbnails({ modelUrl, onThumbnail }: {
     const canvas = document.createElement('canvas')
     canvas.width = canvas.height = resolution
     const context = canvas.getContext('2d')
-    if (!context) return
+    if (!context) throw new Error('Missing canvas')
     const image = context.createImageData(resolution, resolution)
     for (let y = 0; y < resolution; y++) {
       const start = (resolution - 1 - y) * resolution * 4
@@ -158,8 +142,9 @@ export function WardrobeThumbnails({ modelUrl, onThumbnail }: {
       }
     }
     context.putImageData(image, 0, 0)
-    onThumbnail(key, canvas.toDataURL())
-  })
-
-  return null
+    images[key] = canvas.toDataURL('image/webp', 0.94).split(',')[1]
+  }
+  target.dispose()
+  gl.dispose()
+  return images
 }

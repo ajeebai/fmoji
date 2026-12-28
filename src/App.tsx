@@ -1,8 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
-  Camera,
-  CameraOff,
-  Crosshair,
+  ScanFace,
+  Play,
   ChevronDown,
   Download,
   Film,
@@ -33,6 +32,7 @@ import { buildBackdropCss } from './utils/color'
 import { triggerDownload } from './utils/exportStudio'
 import { type LookSnapshot, NEUTRAL_HEAD, readStudio, watchNamedLooks, writeCurrentLook, writeNamedLook } from './utils/savedLooks'
 import { useFaceTracker } from './hooks/useFaceTracker'
+import { PerformanceStudio, type StudioTake } from './components/PerformanceStudio'
 import { MemojiScene } from './components/MemojiScene'
 import type { SpeechDrive } from './speech/visemes'
 import { CategoryId, CustomizerPanel } from './components/CustomizerPanel'
@@ -77,13 +77,14 @@ export default function App() {
   const drawerRef = useRef<HTMLElement>(null)
   const toastTimer = useRef<number | null>(null)
   const tracker = useFaceTracker()
+  const [avatarReady, setAvatarReady] = useState(false)
+  const [lastTake, setLastTake] = useState<StudioTake | null>(null)
+  const [reviewing, setReviewing] = useState(false)
+  const performing = tracker.status !== 'idle' || reviewing
+  const [liveViewTrigger, setLiveViewTrigger] = useState(0)
   const speechRef = useRef<SpeechDrive | null>(null)
   const [bubbleTriggerCount, setBubbleTriggerCount] = useState(0)
 
-  const [wardrobeThumbnails, setWardrobeThumbnails] = useState<Record<string, string>>({})
-  const storeWardrobeThumbnail = useCallback((key: string, image: string) => {
-    setWardrobeThumbnails((previous) => ({ ...previous, [key]: image }))
-  }, [])
   const activeVibeId = useMemo(() => {
     const current = JSON.stringify(config)
     return STYLE_VIBES.find(({ patch, presetId }) =>
@@ -257,7 +258,7 @@ export default function App() {
   }, [tattooHistory, applyTattooSnapshot])
 
   useEffect(() => {
-    if (activeCategory !== 'tattoos' || igPreview) return
+    if (activeCategory !== 'tattoos' || igPreview || performing) return
     const undo = (event: KeyboardEvent) => {
       if (!(event.metaKey || event.ctrlKey) || event.shiftKey || event.key.toLowerCase() !== 'z') return
       if (event.target instanceof HTMLInputElement && event.target.type !== 'range') return
@@ -267,7 +268,7 @@ export default function App() {
     }
     window.addEventListener('keydown', undo)
     return () => window.removeEventListener('keydown', undo)
-  }, [activeCategory, igPreview, handleUndoTattoo, tattooHistory.length])
+  }, [activeCategory, igPreview, performing, handleUndoTattoo, tattooHistory.length])
 
   const handleAddTattoo = useCallback((kind: UniversalTattooKind) => {
     const { stamps } = tattooSnapshot.current
@@ -308,14 +309,21 @@ export default function App() {
     setManualShapes((prev) => ({ ...prev, [key]: value }))
   }, [])
 
-  const handleToggleLive = useCallback(() => {
-    if (tracker.isActive || tracker.isLoading) {
-      tracker.stop()
-    } else {
-      speechRef.current?.stop()
-      tracker.start()
-    }
-  }, [tracker])
+  const openCamera = () => {
+    speechRef.current?.stop()
+    setReviewing(false)
+    setExportMenuOpen(false)
+    setHoveredPresetLabel(null)
+    setToast(null)
+    setLiveViewTrigger(n => n + 1)
+    void tracker.start()
+  }
+
+  const leaveCamera = () => {
+    tracker.stop()
+    setReviewing(false)
+    setCameraViewTrigger(n => n + 1)
+  }
 
   const handleSelectCameraView = useCallback((view: CameraAnglePreset) => {
     setCameraView(view)
@@ -376,15 +384,18 @@ export default function App() {
     showToast('Saved 360° turntable video')
   })
 
-  const canShuffleFace = !igPreview && activeCategory !== 'tattoos' && !tracker.isActive && !tracker.isLoading
+  const canShuffleFace = !igPreview && !performing && activeCategory !== 'tattoos'
 
   return (
     <div
       className="studio-shell relative h-full w-full overflow-hidden transition-colors duration-300"
+      data-performing={performing || undefined}
+      data-reviewing={reviewing || undefined}
       data-profile-preview={igPreview ? '' : undefined}
-      style={{ background: backdropInfo.bg, '--studio-drawer-height': `${drawerHeight}px` } as React.CSSProperties}
+      style={{ background: performing ? '#f6f6f9' : backdropInfo.bg, '--studio-drawer-height': `${drawerHeight}px` } as React.CSSProperties}
     >
       <main className="studio-stage absolute inset-0 overflow-hidden" aria-label="Avatar preview"
+        style={performing ? { background: backdropInfo.bg } : undefined}
         tabIndex={canShuffleFace ? 0 : undefined}
         aria-description={canShuffleFace ? 'Tap the face or press Enter to shuffle the look.' : undefined}
         onKeyDown={(event) => {
@@ -402,19 +413,21 @@ export default function App() {
           fxType={fxType}
           presetTriggerCount={presetTriggerCount}
           bubbleTriggerCount={bubbleTriggerCount}
-          cameraView={cameraView}
-          cameraViewTrigger={cameraViewTrigger}
-          isLive={tracker.status === 'tracking'}
+          cameraView={performing ? 'front' : cameraView}
+          cameraViewTrigger={performing ? -liveViewTrigger : cameraViewTrigger}
+          isLive={performing}
+          capturedPose={activePresetId === 'captured'}
+          reviewing={reviewing}
           speechRef={speechRef}
           liveShapesRef={tracker.liveShapesRef}
           liveHeadRef={tracker.liveHeadRef}
           selectedTattooId={selectedTattooId}
           isTattooTab={activeCategory === 'tattoos'}
-          tattooInteraction={!igPreview}
+          tattooInteraction={!igPreview && !performing}
           onSelectTattoo={setSelectedTattooId}
           onMoveTattoo={handleMoveTattoo}
           onRegisterExporter={registerExporter}
-          onWardrobeThumbnail={storeWardrobeThumbnail}
+          onReady={setAvatarReady}
           onShuffle={canShuffleFace ? handleRandomize : undefined}
         />
       </main>
@@ -485,30 +498,15 @@ export default function App() {
 
       {/* Minimal iOS Navigation Bar */}
       <header className="pointer-events-none absolute inset-x-0 top-0 z-30 flex items-center justify-end gap-2 px-2 py-2.5 sm:px-4 sm:py-3.5">
-        <button
-          onClick={handleToggleLive}
-          aria-label={tracker.isLoading ? 'Cancel camera startup' : tracker.isActive ? 'Stop live camera' : 'Live Camera'}
-          className={`pointer-events-auto flex min-h-8 items-center gap-1 rounded-full px-2.5 py-1.5 text-[12px] font-semibold shadow-sm backdrop-blur-xl transition sm:gap-2 sm:px-3.5 ${
-            tracker.isActive
-              ? 'bg-[#34C759] text-white shadow-[#34C759]/30'
-              : backdropInfo.isDark || igPreview
-                ? 'bg-white/16 text-white hover:bg-white/26'
-                : 'bg-white/90 text-[#1D1D1F] ring-1 ring-black/[0.06] hover:bg-white'
-          }`}
-        >
-          {tracker.isActive ? (
-            <>
-              <span className="h-2 w-2 animate-pulse rounded-full bg-white" />
-              <span>Live</span>
-              <CameraOff className="ml-0.5 h-3.5 w-3.5" />
-            </>
-          ) : (
-            <>
-              <Camera className="h-3.5 w-3.5 text-[#007AFF]" />
-              <span>{tracker.isLoading ? 'Starting…' : 'Live'}<span className="hidden sm:inline">{tracker.isLoading ? '' : ' Camera'}</span></span>
-            </>
-          )}
-        </button>
+        {!igPreview && <div className="studio-live-buttons">
+          <button className="studio-live-button" aria-label="Live Camera" disabled={!!exportTask} onClick={openCamera}>
+            <ScanFace size={17} /><span>Live<span className="hidden sm:inline"> Camera</span></span>
+          </button>
+          {lastTake && <button className="studio-live-button" aria-label="Last take" disabled={!!exportTask}
+            onClick={() => { setReviewing(true); setExportMenuOpen(false) }}>
+            <Play size={13} fill="currentColor" /><span className="hidden sm:inline">Last take</span>
+          </button>}
+        </div>}
 
         {/* Right: Quick 360° Silhouette Switcher + Apple Export Menu */}
         <div className="pointer-events-auto flex items-center gap-1 sm:gap-2">
@@ -626,51 +624,32 @@ export default function App() {
         </div>
       </header>
 
-      {/* Compact PiP Camera Feed when Live */}
-      <div
-        className={`studio-camera-feed absolute left-4 z-10 overflow-hidden rounded-2xl border border-white/60 bg-black shadow-xl transition-all duration-300 ${
-          tracker.isActive
-            ? 'h-24 w-32 scale-100 opacity-100'
-            : 'pointer-events-none h-0 w-0 scale-90 opacity-0'
-        }`}
-      >
-        <video
-          ref={tracker.videoRef}
-          playsInline
-          muted
-          className="h-full w-full -scale-x-100 object-cover"
-        />
-      </div>
-
-      {tracker.status !== 'idle' && (
-        <div className={`pointer-events-none absolute inset-x-0 z-30 flex justify-center px-3 ${igPreview ? 'top-24' : 'top-14'}`}>
-          {tracker.error ? (
-            <div role="alert" className="pointer-events-auto flex max-w-sm flex-wrap items-center justify-center gap-2 rounded-xl bg-[#842621] px-3 py-2 text-center text-xs text-white shadow-lg">
-              <span>{tracker.error}</span>
-              <button onClick={tracker.start} className="rounded-full bg-white/20 px-2 py-1 font-semibold">Try again</button>
-              <button onClick={tracker.stop} aria-label="Dismiss camera error" className="rounded-full p-1"><X className="h-3.5 w-3.5" /></button>
-            </div>
-          ) : (
-            <div className="pointer-events-auto flex items-center gap-2 rounded-full bg-[#1D1D1F]/90 px-3 py-1.5 text-xs font-medium text-white">
-              <span role="status">
-                {tracker.isLoading ? 'Starting camera…' : tracker.status === 'waiting' ? 'Waiting for a face' : 'Tracking face'}
-              </span>
-              {tracker.isActive && (
-                <button
-                  onClick={() => {
-                    tracker.recenter()
-                    handleSelectCameraView('front')
-                  }}
-                  className="flex items-center gap-1 rounded-full bg-white/15 px-2 py-1"
-                >
-                  <Crosshair className="h-3.5 w-3.5" aria-hidden="true" />
-                  Recenter
-                </button>
-              )}
-            </div>
-          )}
-        </div>
-      )}
+      {performing && <PerformanceStudio avatarReady={avatarReady} tracker={tracker} exporter={exporterRef} config={config}
+        review={reviewing ? lastTake : null}
+        onCenter={() => setLiveViewTrigger(n => n + 1)}
+        onTake={take => {
+          setLastTake(take)
+          setReviewing(true)
+          tracker.stop()
+        }}
+        onUse={({ shapes, head }, look) => {
+          leaveCamera()
+          if (look !== config) {
+            setTattooHistory([])
+            lastTattooEdit.current = null
+            setSelectedTattooId(look.tattoos[0]?.id ?? null)
+            setConfig(look)
+          }
+          setActivePresetId('captured')
+          setManualShapes({ ...shapes })
+          setManualHead({ ...head })
+          handleSelectCameraView('front')
+          showToast('Pose captured. Save this look or export a sticker.')
+        }}
+        onNew={openCamera}
+        onExit={leaveCamera}
+        onDiscard={() => { setLastTake(null); leaveCamera() }}
+      />}
 
       {/* Slim Floating 14-Expression Strip gliding smoothly above the overlay dock */}
       <div
@@ -679,15 +658,15 @@ export default function App() {
         className="studio-expressions pointer-events-none absolute inset-x-0 z-20 flex flex-col items-center gap-1.5 px-4 transition-[bottom] duration-200 ease-out"
       >
         {!igPreview && (
-          <div aria-live="polite" className="rounded-full bg-[#1D1D1F]/88 px-2.5 py-0.5 text-[11px] font-semibold tracking-tight text-white shadow-md backdrop-blur-xl">
-            {hoveredPresetLabel ?? (tracker.isActive ? 'Live expression' : preset?.label ?? 'Custom expression')}
+          <div aria-live="polite" className="rounded-full bg-[#1D1D1F]/90 px-2.5 py-0.5 text-[11px] font-semibold tracking-tight text-white shadow-md backdrop-blur-xl">
+            {hoveredPresetLabel ?? (tracker.isActive ? 'Live expression' : preset?.label ?? (activePresetId === 'captured' ? 'Your pose' : 'Custom expression'))}
           </div>
         )}
 
         <div
           className={`no-scrollbar pointer-events-auto flex max-w-full items-center gap-0.5 overflow-x-auto rounded-full p-1 shadow-sm backdrop-blur-2xl ${
             backdropInfo.isDark || igPreview
-              ? 'bg-white/16 ring-1 ring-white/18'
+              ? 'bg-[#22222a]/80 ring-1 ring-white/20'
               : 'bg-white/80 ring-1 ring-black/[0.06]'
           }`}
           onMouseLeave={() => setHoveredPresetLabel(null)}
@@ -704,7 +683,7 @@ export default function App() {
                 onFocus={() => setHoveredPresetLabel(preset.label)}
                 onBlur={() => setHoveredPresetLabel(null)}
                 onClick={() => handleSelectPreset(preset.id)}
-                className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-base transition-all ${
+                className={`expression-key flex shrink-0 items-center justify-center rounded-full ${
                   active
                     ? 'scale-105 bg-[#007AFF] shadow-sm'
                     : backdropInfo.isDark || igPreview
@@ -712,7 +691,7 @@ export default function App() {
                       : 'hover:bg-black/[0.06]'
                 }`}
               >
-                <span aria-hidden="true" className="leading-none">{preset.emoji}</span>
+                <img src={`/expressions/${preset.id}.webp`} alt="" draggable={false} />
               </button>
             )
           })}
@@ -729,7 +708,6 @@ export default function App() {
       <CustomizerPanel
         config={config}
         activeVibeId={activeVibeId}
-        thumbnails={wardrobeThumbnails}
         onChangeConfig={handleChangeConfig}
         manualShapes={manualShapes}
         onChangeManualShape={handleChangeManualShape}

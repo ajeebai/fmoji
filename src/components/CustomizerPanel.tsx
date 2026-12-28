@@ -42,7 +42,6 @@ export type CategoryId =
 interface CustomizerPanelProps {
   config: MemojiConfig
   activeVibeId: string | null
-  thumbnails: Record<string, string>
   onChangeConfig: (patch: Partial<MemojiConfig>) => void
   manualShapes: BlendshapeMap
   onChangeManualShape: (key: string, value: number) => void
@@ -129,7 +128,7 @@ function WardrobeTile({ label, icon, active, thumbnail, onClick }: {
       className="studio-tile relative flex min-w-0 flex-col items-center justify-center gap-1.5 rounded-2xl px-2 py-2.5 text-center text-[11px] font-semibold leading-tight outline-offset-2 focus-visible:outline-[#007AFF]"
     >
       <span aria-hidden="true" className="flex h-14 w-full items-center justify-center text-[29px]">
-        {thumbnail ? <img className="h-full w-full object-contain" src={thumbnail} alt="" draggable={false} /> : icon || <Ban className="h-5 w-5 text-[#86868B]" />}
+        {thumbnail ? <img className="h-full w-full object-contain" src={thumbnail} loading="lazy" decoding="async" alt="" draggable={false} /> : icon || <Ban className="h-5 w-5 text-[#86868B]" />}
       </span>
       <span>{label}</span>
       {active && <Check aria-hidden="true" className="absolute right-1.5 top-1.5 h-3.5 w-3.5 text-[#007AFF]" />}
@@ -188,7 +187,6 @@ function HardwareOptions({ finish, onSelect }: {
 export function CustomizerPanel({
   config,
   activeVibeId,
-  thumbnails,
   onChangeConfig,
   manualShapes,
   onChangeManualShape,
@@ -462,7 +460,7 @@ export function CustomizerPanel({
                       key={item.id}
                       label={item.label}
                       icon={'icon' in item ? item.icon : undefined}
-                      thumbnail={thumbnails[`eyewear-${item.id}`]}
+                      thumbnail={'product' in item ? `/wardrobe/eyewear-${item.id}.webp` : undefined}
                       active={config.eyewear === item.id}
                       onClick={() => {
                         if (config.eyewear !== item.id) onChangeConfig({ eyewear: item.id, ...('color' in item ? { eyewearColor: item.color } : {}) })
@@ -475,7 +473,7 @@ export function CustomizerPanel({
                   <div className={catalogGrid}>
                     {FACE_DETAILS.map((item) => (
                       <WardrobeTile key={item.id} label={item.label} icon={item.icon}
-                        thumbnail={thumbnails[`detail-${item.id}`]} active={config[item.id]}
+                        thumbnail={`/wardrobe/detail-${item.id}.webp`} active={config[item.id]}
                         onClick={() => onChangeConfig({ [item.id]: !config[item.id] })} />
                     ))}
                   </div>
@@ -511,7 +509,7 @@ export function CustomizerPanel({
                       key={item.id}
                       label={item.label}
                       icon={'icon' in item ? item.icon : undefined}
-                      thumbnail={thumbnails[`headwear-${item.id}`]}
+                      thumbnail={'product' in item ? `/wardrobe/headwear-${item.id}.webp` : undefined}
                       active={config.headwear === item.id}
                       onClick={() => {
                         if (config.headwear !== item.id) onChangeConfig({ headwear: item.id, ...('color' in item ? { headwearColor: item.color } : {}) })
@@ -550,14 +548,14 @@ export function CustomizerPanel({
               <div className="space-y-1.5">
                 <div className={catalogGrid}>
                   <WardrobeTile label={EARBUDS.label} icon={EARBUDS.icon}
-                    thumbnail={thumbnails[`jewelry-${EARBUDS.id}`]} active={config.earbuds}
+                    thumbnail={`/wardrobe/jewelry-${EARBUDS.id}.webp`} active={config.earbuds}
                     onClick={() => onChangeConfig({ earbuds: !config.earbuds })} />
                   {JEWELRY.map((item) => (
                     <WardrobeTile
                       key={item.id}
                       label={item.label}
                       icon={'icon' in item ? item.icon : undefined}
-                      thumbnail={thumbnails[`jewelry-${item.id}`]}
+                      thumbnail={'product' in item ? `/wardrobe/jewelry-${item.id}.webp` : undefined}
                       active={config.earrings === item.id}
                       onClick={() => onChangeConfig({ earrings: item.id })}
                     />

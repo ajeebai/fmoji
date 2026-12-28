@@ -1,5 +1,5 @@
-import { EDITION_HEADWEAR, EDITION_EYEWEAR, EDITION_JEWELRY } from '../wardrobeCatalog'
-import { useEffect, useMemo, useRef } from 'react'
+import type { useOutfit } from './useOutfit'
+import { useEffect, useLayoutEffect, useMemo, useRef } from 'react'
 import { useFrame, type ThreeEvent } from '@react-three/fiber'
 import { useGLTF, useTexture } from '@react-three/drei'
 import * as THREE from 'three'
@@ -12,16 +12,7 @@ import {
   TattooAnchor,
   SceneCaptureState,
 } from '../types'
-import {
-  createAcetateTextures,
-  createAcousticMeshTextures,
-  createBandageTextures,
-  createBandanaPrint,
-  createBrushedMetalTextures,
-  createWoolFiberTextures,
-  createMarblePearlTextures,
-  deriveSkinMicroMapsFromNormal,
-} from '../utils/proceduralTextures'
+import { deriveSkinMicroMapsFromNormal } from '../utils/proceduralTextures'
 import { createTattooAtlas } from '../utils/faceArtCanvas'
 import { createTattooUniforms, tattooShaderColor, tattooShaderUniforms } from '../utils/surfaceTattoos'
 import { useSurfaceTattoos } from '../hooks/useSurfaceTattoos'
@@ -37,9 +28,9 @@ import { BUBBLE_DURATION, createBubbleActing, sampleBubble } from './accessoryAc
 import type { ButterflyActing, CigarActing } from './accessoryActing'
 
 const HEAD_MODEL_URL = '/models/fetumoji_head.glb?v=29'
-export const ACCESSORIES_MODEL_URL = '/models/fetumoji_accessories.glb?v=41'
 
 interface FetumojiModelProps {
+  pieces: ReturnType<typeof useOutfit>['pieces']
   config: MemojiConfig
   manualShapes: BlendshapeMap
   manualHead: HeadTransform
@@ -65,26 +56,21 @@ interface Spring1D {
   vel: number
 }
 
-type FaceFit = { skin: number; patch: number; gems: number; brow: number }
-
 const FOCUSED_ANGER: BlendshapeMap = {
   browDownLeft: 0.98, browDownRight: 0.93, eyeSquintLeft: 0.62, eyeSquintRight: 0.60,
   noseSneerLeft: 0.56, noseSneerRight: 0.39, mouthFrownLeft: 0.46, mouthFrownRight: 0.52,
   jawOpen: 0.05, speechSeal: 0.78,
 }
 
-type RigidSkinAnchor = {
-  object: THREE.Object3D
-  pivot: THREE.Vector3
-  fit?: FaceFit
-  supports: { mesh: THREE.Mesh; index: number }[]
-  poses: { name: string; shift: THREE.Vector3; rotation: THREE.Quaternion }[]
-}
-
 function stepSpring(s: Spring1D, target: number, stiffness: number, damping: number, dt: number): number {
   const force = (target - s.val) * stiffness - s.vel * damping
   s.vel += force * dt
   s.val += s.vel * dt
+  // Exact rest lets the GPU skip fetches for inactive morph layers.
+  if (Math.abs(s.val - target) < 0.00001 && Math.abs(s.vel) < 0.0001) {
+    s.val = target
+    s.vel = 0
+  }
   return s.val
 }
 
@@ -119,6 +105,7 @@ function createTongueBumpTexture(): THREE.CanvasTexture {
 }
 
 export function FetumojiModel({
+  pieces,
   config,
   manualShapes,
   manualHead,
@@ -139,7 +126,6 @@ export function FetumojiModel({
   captureRef,
 }: FetumojiModelProps) {
   const { scene: headScene } = useGLTF(HEAD_MODEL_URL, '/draco/')
-  const { scene: accScene } = useGLTF(ACCESSORIES_MODEL_URL, '/draco/')
   const skinNormalMap = useTexture('/textures/micro_normal.jpg')
 
   const headGroupRef = useRef<THREE.Group>(null)
@@ -175,31 +161,6 @@ export function FetumojiModel({
       skinMicroMaps?.specularMap.dispose()
     }
   }, [skinMicroMaps])
-
-  // Bespoke procedural PBR texture suite giving every accessory unique real-world materialism!
-  const accTextures = useMemo(
-    () => ({
-      marble: createMarblePearlTextures(),
-      knit: createWoolFiberTextures(),
-      metal: createBrushedMetalTextures(),
-      acetate: createAcetateTextures(),
-      mesh: createAcousticMeshTextures(),
-      bandage: createBandageTextures(),
-      bandana: createBandanaPrint(),
-    }),
-    []
-  )
-
-  useEffect(() => {
-    return () => {
-      Object.values(accTextures).forEach((set) => {
-        set.map?.dispose()
-        set.bumpMap?.dispose()
-        set.roughnessMap?.dispose()
-        set.specularMap?.dispose()
-      })
-    }
-  }, [accTextures])
 
   const tattooUniforms = useMemo(createTattooUniforms, [])
 
@@ -529,7 +490,22 @@ export function FetumojiModel({
       }
     })
 
-    return { morphMeshes, eyeLeft, eyeRight, materials, skin }
+    const throat = headScene.getObjectByName('MouthCavityBackdrop')
+    // A channel can drive the face, gums, teeth, and tongue. Bind once and
+    // solve each channel just once per frame, then fan it out to all meshes.
+    type Binding = { weights: number[]; index: number }
+    const channels = new Map<string, Binding[]>()
+    for (const mesh of morphMeshes) {
+      for (const [name, index] of Object.entries(mesh.morphTargetDictionary!)) {
+        const bindings = channels.get(name) ?? []
+        bindings.push({ weights: mesh.morphTargetInfluences!, index })
+        channels.set(name, bindings)
+      }
+    }
+    const drivers = Array.from(channels, ([name, bindings]) => ({
+      name, bindings, curves: channels.get(name + 'Curve'),
+    })).filter(({ name }) => !name.endsWith('Curve'))
+    return { drivers, eyeLeft, eyeRight, materials, skin, throat }
   }, [headScene, skinNormalMap, skinMicroMaps, tongueBump, tattooUniforms])
 
   const tattooHandlers = useSurfaceTattoos({
@@ -545,280 +521,8 @@ export function FetumojiModel({
     onMove: onMoveTattoo,
   })
 
-  // Prepare bespoke Blender-sculpted accessories with UNIQUE PROCEDURAL PBR MATERIAL TEXTURES!
   const capMotion = useRef({ headwear: config.headwear, val: 0, vel: 0 })
-  const accRefs = useMemo(() => {
-    const groups: Record<string, THREE.Object3D> = {}
-    const pendulums: { pivot: THREE.Object3D; frequency: number; limit: number; pitch: Spring1D; roll: Spring1D }[] = []
-    const morphMeshes: { mesh: THREE.Mesh; weights: [string, number][] }[] = []
-    const softCrowns: { mesh: THREE.Mesh; index: number }[] = []
-    const skinAnchors: RigidSkinAnchor[] = []
-    const materials: Record<string, THREE.MeshPhysicalMaterial> = {}
-
-    const beanieMat = new THREE.MeshPhysicalMaterial({
-      name: 'AccBeanieMat',
-      color: new THREE.Color('#007aff'),
-      map: accTextures.knit.map,
-      bumpMap: accTextures.knit.bumpMap,
-      bumpScale: 0.006,
-      roughness: 0.94,
-      metalness: 0.0,
-      clearcoat: 0.0,
-      sheen: 0.95,
-      sheenRoughness: 0.72,
-      sheenColor: new THREE.Color('#ffffff'),
-    })
-    materials['AccBeanieMat'] = beanieMat
-    const beanieBinding = beanieMat.clone()
-    beanieBinding.name = 'AccBeanieBinding'
-    beanieBinding.map = null
-    beanieBinding.roughnessMap = null
-    beanieBinding.bumpMap = null
-    materials.AccBeanieBinding = beanieBinding
-
-    const marbleMat = new THREE.MeshPhysicalMaterial({
-      name: 'AccMarbleInlay',
-      color: new THREE.Color('#ffffff'),
-      map: accTextures.marble.map,
-      bumpMap: accTextures.marble.bumpMap,
-      bumpScale: 0.0035,
-      roughnessMap: accTextures.marble.roughnessMap,
-      roughness: 0.22,
-      metalness: 0.08,
-      clearcoat: 1.0,
-      clearcoatRoughness: 0.03,
-      iridescence: 0.78,
-      iridescenceIOR: 1.38,
-      envMapIntensity: 1.35,
-    })
-    materials['AccMarbleInlay'] = marbleMat
-
-    const gemMat = new THREE.MeshPhysicalMaterial({
-      name: 'AccCrystalGem',
-      color: new THREE.Color('#ffffff'),
-      roughness: 0.02,
-      metalness: 0.14,
-      ior: 2.1,
-      clearcoat: 1.0,
-      clearcoatRoughness: 0.01,
-      iridescence: 0.92,
-      iridescenceIOR: 1.5,
-      envMapIntensity: 1.9,
-    })
-    materials['AccCrystalGem'] = gemMat
-
-    accScene.traverse((obj) => {
-      if (typeof obj.userData.skinAnchor === 'string') {
-        const { pivot, poses } = JSON.parse(obj.userData.skinAnchor) as {
-          pivot: [number, number, number]
-          poses: Record<string, [number, number, number, number, number, number, number]>
-        }
-        skinAnchors.push({
-          object: obj,
-          pivot: new THREE.Vector3(...pivot),
-          fit: typeof obj.userData.faceFit === 'string' ? JSON.parse(obj.userData.faceFit) as FaceFit : undefined,
-          supports: obj.children.flatMap((child) => {
-            const mesh = child as THREE.Mesh
-            const index = mesh.morphTargetDictionary?.wearReach
-            return index === undefined ? [] : [{ mesh, index }]
-          }),
-          poses: Object.entries(poses).map(([name, [x, y, z, qx, qy, qz, qw]]) => ({
-            name,
-            shift: new THREE.Vector3(x, y, z),
-            rotation: new THREE.Quaternion(qx, qy, qz, qw),
-          })),
-        })
-      }
-      if (obj.parent?.name === 'AccessoriesRoot' && obj.name.startsWith('Acc_')) {
-        groups[obj.name] = obj
-      }
-      const motion = obj.userData.pendulum
-      if (Array.isArray(motion) && motion.length === 2 && motion.every(Number.isFinite)) {
-        const [frequency, limit] = motion
-        pendulums.push({ pivot: obj, frequency, limit, pitch: { val: 0, vel: 0 }, roll: { val: 0, vel: 0 } })
-      }
-      if ((obj as THREE.Mesh).isMesh) {
-        const mesh = obj as THREE.Mesh
-        if (mesh.morphTargetDictionary && mesh.morphTargetInfluences) {
-          const { clothSettle, wearReach, ...poseWeights } = mesh.morphTargetDictionary
-          if (clothSettle !== undefined) softCrowns.push({ mesh, index: clothSettle })
-          const weights = Object.entries(poseWeights)
-          if (weights.length) morphMeshes.push({ mesh, weights })
-        }
-        mesh.castShadow = true
-        mesh.receiveShadow = true
-
-        const m = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material
-        if (m?.name === 'AccBeanieCloth') {
-          mesh.material = beanieMat
-          return
-        }
-        if (m?.name === 'AccBeanieHem') {
-          mesh.material = beanieBinding
-          return
-        }
-        if (mesh.name.startsWith('EditorialDiscInlay')) {
-          mesh.material = marbleMat
-          return
-        }
-
-        if (m) {
-          if (!materials[m.name]) {
-            const std = m as THREE.MeshStandardMaterial
-            const phys = new THREE.MeshPhysicalMaterial({
-              name: m.name,
-              color: std.color ? std.color.clone() : new THREE.Color('#22242a'),
-              roughness: std.roughness ?? 0.2,
-              metalness: std.metalness ?? 0.3,
-              clearcoat: 0.7,
-              clearcoatRoughness: 0.12,
-            })
-            if (m.name.startsWith('Acc_')) {
-              phys.opacity = std.opacity
-              phys.transparent = std.transparent
-              phys.depthWrite = std.depthWrite
-              phys.side = std.side
-              phys.forceSinglePass = std.transparent
-              phys.clearcoat = (std as THREE.MeshPhysicalMaterial).clearcoat ?? 0
-              if (m.name.endsWith('Shell') || m.name.endsWith('Binding')) {
-                phys.sheen = phys.roughness > 0.7 ? 0.62 : 0.18
-                phys.sheenRoughness = 0.83
-              }
-              if (m.name === 'Acc_VandalShell') {
-                phys.color.set('#ffffff')
-                phys.map = accTextures.bandana.map ?? null
-                phys.bumpMap = accTextures.mesh.bumpMap ?? null
-                phys.bumpScale = 0.005
-                phys.side = THREE.DoubleSide
-              } else if (m.name === 'Acc_DevilEyes') {
-                phys.emissive.set('#ff071d')
-                phys.emissiveIntensity = 0.85
-              } else if (m.name === 'Acc_PiratePatchFrame') {
-                phys.bumpMap = accTextures.bandage.bumpMap ?? null
-                phys.bumpScale = 0.004
-              } else if (m.name === 'Acc_ScoutGlass') {
-                phys.transparent = true
-                phys.opacity = 0.55
-                phys.depthWrite = false
-                phys.emissive.set('#198f28')
-                phys.emissiveIntensity = 0.16
-              } else if (m.name === 'Acc_ScoutReadout') {
-                phys.emissive.set('#74fc7a')
-                phys.emissiveIntensity = 0.65
-              }
-            } else if (m.name === 'AccLensClear') {
-              phys.transparent = true
-              phys.opacity = 0.22
-              phys.roughness = 0.04
-              phys.metalness = 0.08
-              phys.clearcoat = 1.0
-              phys.depthWrite = false
-            } else if (m.name === 'AccLensDark') {
-              phys.color.set('#080b12')
-              phys.roughness = 0.03
-              phys.metalness = 0.85
-              phys.clearcoat = 1.0
-              phys.clearcoatRoughness = 0.04
-              phys.envMapIntensity = 1.4
-            } else if (m.name === 'AccLensStar') {
-              phys.color.set('#ff3b5c')
-              phys.transparent = true
-              phys.opacity = 0.78
-              phys.roughness = 0.04
-              phys.metalness = 0.25
-              phys.clearcoat = 1.0
-              phys.iridescence = 0.55
-            } else if (m.name === 'AccPodShell') {
-              phys.clearcoat = 0.68
-              phys.clearcoatRoughness = 0.14
-              phys.iridescence = 0.41
-              phys.iridescenceThicknessRange = [130, 375]
-              phys.transmission = 0.31
-              phys.thickness = 0.052
-            } else if (m.name === 'AccPodChrome' || m.name === 'AccHardware') {
-              phys.clearcoat = 0.48
-              phys.clearcoatRoughness = 0.15
-              phys.envMapIntensity = 1.20
-            } else if (m.name === 'AccPodSeal') {
-              phys.clearcoat = 0.03
-            } else if (m.name === 'AccCushion') {
-              phys.color.set('#1e2028')
-              phys.bumpMap = accTextures.mesh.bumpMap ?? null
-              phys.bumpScale = 0.008
-              phys.roughness = 0.86
-              phys.metalness = 0.0
-              phys.clearcoat = 0.0
-              phys.sheen = 0.52
-            } else if (m.name === 'AccGold') {
-              phys.color.set('#f5be3b')
-              phys.bumpMap = accTextures.metal.bumpMap ?? null
-              phys.bumpScale = 0.0035
-              phys.roughnessMap = accTextures.metal.roughnessMap ?? null
-              phys.metalness = 0.96
-              phys.roughness = 0.26
-              phys.clearcoat = 0.8
-            } else if (m.name === 'AccMetalAccent') {
-              phys.color.set('#e2e6ee')
-              phys.bumpMap = accTextures.metal.bumpMap ?? null
-              phys.bumpScale = 0.003
-              phys.metalness = 0.96
-              phys.roughness = 0.18
-            } else if (m.name === 'AccPearl') {
-              phys.color.set('#ffffff')
-              phys.roughness = 0.08
-              phys.clearcoat = 1.0
-              phys.iridescence = 0.55
-            } else if (m.name === 'AccCrystalGem') {
-              materials[m.name] = gemMat
-              mesh.material = gemMat
-              return
-            } else if (m.name === 'AccPatchBase') {
-              phys.color.set('#f4c6a8')
-              phys.map = accTextures.bandage.map ?? null
-              phys.bumpMap = accTextures.bandage.bumpMap ?? null
-              phys.bumpScale = 0.008
-              phys.roughness = 0.84
-              phys.metalness = 0.0
-              phys.clearcoat = 0.04
-              phys.sheen = 0.35
-            } else if (m.name === 'AccPatchPad') {
-              phys.color.set('#fff6f0')
-              phys.bumpMap = accTextures.mesh.bumpMap ?? null
-              phys.bumpScale = 0.004
-              phys.roughness = 0.88
-              phys.metalness = 0.0
-              phys.clearcoat = 0.0
-            } else if (m.name === 'AccNosePad') {
-              phys.color.set('#e0e5e7')
-              phys.transparent = true
-              phys.opacity = 0.45
-              phys.depthWrite = false
-              phys.roughness = 0.52
-              phys.metalness = 0
-              phys.clearcoat = 0.18
-            } else if (m.name === 'AccHeadPrimary') {
-              phys.bumpMap = accTextures.metal.bumpMap ?? null
-              phys.bumpScale = 0.0035
-              phys.roughnessMap = accTextures.metal.roughnessMap ?? null
-            }
-            materials[m.name] = phys
-          }
-          mesh.material = materials[m.name]
-        }
-      }
-    })
-
-    return {
-      groups, pendulums, materials, morphMeshes, skinAnchors, softCrowns,
-      windKey: accScene.getObjectByName('WindUpKeyPivot'),
-      devilBody: accScene.getObjectByName('DevilBodyPivot'),
-      devilTail: accScene.getObjectByName('DevilTailPivot'),
-      rotation: new THREE.Quaternion(), offset: new THREE.Vector3(),
-    }
-  }, [accScene, accTextures])
-
-  // Apply skin finish, micro-normal relief, & unique textured accessory finishes/visibility!
-  useEffect(() => {
+  useLayoutEffect(() => {
     const skin = headRefs.materials['FetumojiSkin']
     if (skin) {
       skin.color.set(config.skinColor)
@@ -850,162 +554,18 @@ export function FetumojiModel({
       }
       skin.needsUpdate = true
     }
+  }, [config.skinColor, config.skinFinish, config.skinNormalScale, headRefs])
 
-    const visMap: Record<string, boolean> = {
-      Acc_GlassesRound: config.eyewear === 'round',
-      Acc_Browline: config.eyewear === 'browline',
-      Acc_Shades: config.eyewear === 'shades',
-      Acc_StarShades: config.eyewear === 'starShades',
-      Acc_Visor: config.eyewear === 'visor',
-      Acc_PiratePatch: config.eyewear === 'piratePatch',
-      Acc_Scouter: config.eyewear === 'scouter',
-      Acc_Vandal: config.vandalMask,
-      Acc_NosePatch: config.nosePatch,
-      Acc_FaceGems: config.faceGems,
-      Acc_BrowBar: config.browBar,
-      Acc_Headphones: config.earbuds,
-      Acc_WindUpKey: config.headwear === 'windUpKey',
-      Acc_Crown: config.headwear === 'crown',
-      Acc_Beanie: config.headwear === 'beanie',
-      Acc_Halo: config.headwear === 'halo',
-      Acc_PerchDevil: config.headwear === 'perchDevil',
-      Acc_EarStuds: config.earrings === 'studs',
-      Acc_EarCuffs: config.earrings === 'earCuffs',
-      Acc_EarHoops: config.earrings === 'hoops',
-      Acc_EditorialDiscs: config.earrings === 'discs',
-      Acc_CrestRings: config.earrings === 'crestRings',
-    }
-    for (const [catalog, selected] of [
-      [EDITION_HEADWEAR, config.headwear],
-      [EDITION_EYEWEAR, config.eyewear],
-      [EDITION_JEWELRY, config.earrings],
-    ] as const) {
-      for (const item of catalog) visMap[item.product[0]] = selected === item.id
-    }
-    for (const [name, obj] of Object.entries(accRefs.groups)) {
-      obj.visible = Boolean(visMap[name])
-    }
-
-    const frameMat = accRefs.materials['AccPrimaryMat']
-    if (frameMat) {
-      frameMat.color.set(config.eyewearColor)
-      if (config.eyewear === 'visor') {
-        frameMat.map = null
-        frameMat.bumpMap = accTextures.metal.bumpMap ?? null
-        frameMat.roughnessMap = null
-        frameMat.transparent = true
-        frameMat.opacity = 0.82
-        frameMat.emissive.set(config.eyewearColor)
-        frameMat.emissiveIntensity = 0.32
-        frameMat.roughness = 0.06
-        frameMat.metalness = 0.55
-        frameMat.iridescence = 0.85
-      } else if (config.eyewear === 'shades') {
-        frameMat.map = accTextures.acetate.map ?? null
-        frameMat.roughnessMap = accTextures.acetate.roughnessMap ?? null
-        frameMat.bumpMap = null
-        frameMat.transparent = false
-        frameMat.opacity = 1.0
-        frameMat.emissive.set('#000000')
-        frameMat.emissiveIntensity = 0
-        frameMat.roughness = 0.24
-        frameMat.metalness = 0.14
-        frameMat.iridescence = 0.0
-      } else {
-        frameMat.map = null
-        frameMat.bumpMap = accTextures.metal.bumpMap ?? null
-        frameMat.roughnessMap = accTextures.metal.roughnessMap ?? null
-        frameMat.bumpScale = 0.003
-        frameMat.transparent = false
-        frameMat.opacity = 1.0
-        frameMat.emissive.set('#000000')
-        frameMat.emissiveIntensity = 0
-        frameMat.roughness = 0.22
-        frameMat.metalness = 0.88
-        frameMat.iridescence = 0.0
-      }
-      frameMat.needsUpdate = true
-    }
-
-    const starLensMat = accRefs.materials['AccLensStar']
-    if (starLensMat && config.eyewear === 'starShades') {
-      starLensMat.color.set(config.eyewearColor === '#1d1d1f' ? '#ff3b5c' : config.eyewearColor)
-      starLensMat.needsUpdate = true
-    }
-
-    const patchMat = accRefs.materials['AccPatchBase']
-    if (patchMat && config.nosePatch) {
-      patchMat.color.set(config.nosePatchColor)
-      patchMat.needsUpdate = true
-    }
-
-    const beanieMat = accRefs.materials['AccBeanieMat']
-    if (beanieMat) {
-      beanieMat.color.set(config.headwearColor)
-      beanieMat.needsUpdate = true
-    }
-
-    const binding = accRefs.materials.AccBeanieBinding
-    if (binding) {
-      binding.color.set(config.beanieTrimColor ?? config.headwearColor)
-      if (config.beanieTrimColor === null) binding.color.multiplyScalar(0.70)
-    }
-    accRefs.materials.AccHardware?.color.set({
-      silver: '#dce4ee', gunmetal: '#667387',
-    }[config.hardwareFinish])
-
-    const hat = EDITION_HEADWEAR.find(({ id }) => id === config.headwear)
-    if (hat) accRefs.materials[`${hat.product[0]}Shell`]?.color.set(config.headwearColor)
-    accRefs.materials.AccPodShell?.color.set(config.earbudColor)
-    accRefs.materials.AccWindKeyBrass?.color.set(config.headwearColor)
-    const frame = EDITION_EYEWEAR.find(({ id }) => id === config.eyewear)
-    if (frame) accRefs.materials[`${frame.product[0]}Frame`]?.color.set(config.eyewearColor)
-    accRefs.materials.Acc_PiratePatchFrame?.color.set(config.eyewearColor)
-    if (config.eyewear === 'scouter') accRefs.materials.Acc_ScouterFrame?.color.set(config.eyewearColor)
-
-    const headAccMat = accRefs.materials['AccHeadPrimary']
-    if (headAccMat) {
-      headAccMat.color.set(config.headwearColor)
-      if (config.headwear === 'halo') {
-        headAccMat.emissive.set(config.headwearColor)
-        headAccMat.emissiveIntensity = 0.95
-        headAccMat.metalness = 0.35
-        headAccMat.roughness = 0.14
-      } else if (config.headwear === 'crown') {
-        headAccMat.emissive.set('#000000')
-        headAccMat.emissiveIntensity = 0
-        headAccMat.metalness = 0.92
-        headAccMat.roughness = 0.24
-      } else {
-        headAccMat.emissive.set('#000000')
-        headAccMat.emissiveIntensity = 0
-        headAccMat.metalness = 0.62
-        headAccMat.roughness = 0.28
-      }
-      headAccMat.needsUpdate = true
-    }
-  }, [
-    config.skinColor,
-    config.skinFinish,
-    config.skinNormalScale,
-    config.eyewear,
-    config.eyewearColor,
-    config.vandalMask,
-    config.nosePatch,
-    config.nosePatchColor,
-    config.faceGems,
-    config.browBar,
-    config.hardwareFinish,
-    config.beanieTrimColor,
-    config.headwear,
-    config.headwearColor,
-    config.earrings,
-    config.earbuds,
-    config.earbudColor,
-    headRefs,
-    accRefs,
-    accTextures,
-  ])
+  const accRefs = useMemo(() => ({
+    windKey: pieces.find(piece => piece.windKey)?.windKey,
+    devil: pieces.find(piece => piece.devilBody),
+    readout: pieces.find(piece => piece.materials.Acc_ScoutReadout)?.materials.Acc_ScoutReadout,
+    morphMeshes: pieces.flatMap(piece => piece.morphMeshes),
+    skinAnchors: pieces.flatMap(piece => piece.skinAnchors),
+    softCrowns: pieces.flatMap(piece => piece.softCrowns),
+    pendulums: pieces.flatMap(piece => piece.pendulums),
+    rotation: new THREE.Quaternion(), offset: new THREE.Vector3(),
+  }), [pieces])
 
   // Spring-driven expressions, skin attachments and earrings.
   useFrame(({ clock }, delta) => {
@@ -1076,7 +636,7 @@ export function FetumojiModel({
     dollBlush.value = damp(dollBlush.value, smoothstep(cheekExpression, 0.3, 0.73), 9, dt)
 
     const key = keyMotion.current
-    const equipped = config.headwear === 'windUpKey'
+    const equipped = !!accRefs.windKey
     if (equipped && accRefs.windKey) {
       if (!key.equipped || key.trigger !== presetTriggerCount || (!key.speaking && speech)) {
         key.goal += Math.PI / 2
@@ -1088,12 +648,12 @@ export function FetumojiModel({
     key.speaking = Boolean(speech)
     key.trigger = presetTriggerCount
 
-    if (config.headwear === 'perchDevil' && accRefs.devilBody && accRefs.devilTail) {
+    if (config.headwear === 'perchDevil' && accRefs.devil?.devilBody && accRefs.devil.devilTail) {
       const time = devilClock.current += elapsed
       const twitch = Math.pow(Math.max(0, Math.sin(time * 2.03 - 1.8)), 8)
-      accRefs.devilBody.rotation.set(0.042 * Math.sin(time * 2.4), 0.14 * Math.sin(time * 1.26), 0.035 * Math.sin(time * 1.7))
-      accRefs.devilTail.rotation.set(0.16 * Math.sin(time * 3.6), -0.13 + 0.27 * Math.sin(time * 2.05), 0.30 * twitch)
-      const eyes = accRefs.materials.Acc_DevilEyes
+      accRefs.devil.devilBody.rotation.set(0.042 * Math.sin(time * 2.4), 0.14 * Math.sin(time * 1.26), 0.035 * Math.sin(time * 1.7))
+      accRefs.devil.devilTail.rotation.set(0.16 * Math.sin(time * 3.6), -0.13 + 0.27 * Math.sin(time * 2.05), 0.30 * twitch)
+      const eyes = accRefs.devil.materials.Acc_DevilEyes
       if (eyes) {
         const beat = time % 3.8
         const blink = smoothstep(beat, 2.73, 2.82) * (1 - smoothstep(beat, 2.86, 3.0))
@@ -1101,7 +661,7 @@ export function FetumojiModel({
         eyes.color.setRGB(0.85 * (1 - blink) + 0.004, 0.004, 0.015 * (1 - blink) + 0.004)
       }
     }
-    const readout = accRefs.materials.Acc_ScoutReadout
+    const readout = accRefs.readout
     if (readout && config.eyewear === 'scouter') {
       readout.emissiveIntensity = 0.55 + 0.32 * Math.sin(clock.elapsedTime * 4.3) ** 6
     }
@@ -1137,89 +697,82 @@ export function FetumojiModel({
     )
 
     const springs = morphSpringsRef.current
-    const stiffness = isLive ? 220 : 175
-    const damping = isLive ? 26 : 16.5
+    const stiffness = 175
+    const damping = 16.5
 
-    const seen = new Set<string>()
-    for (const mesh of headRefs.morphMeshes) {
-      if (!mesh.morphTargetDictionary || !mesh.morphTargetInfluences) continue
-      const dict = mesh.morphTargetDictionary
-      const inf = mesh.morphTargetInfluences
-      for (const [name, idx] of Object.entries(dict)) {
-        if (name === 'eyeBlinkLeftCurve' || name === 'eyeBlinkRightCurve') continue
-        let target = activeShapes[name] ?? 0
-        const isBlink = name === 'eyeBlinkLeft' || name === 'eyeBlinkRight'
-        const movesMouth = name.startsWith('mouth') || name.startsWith('jaw') || name.startsWith('speech') ||
-          name === 'tongueOut' || name === 'cheekPuff'
-        if (!speechActive && !isLive) {
-          if (name === 'browInnerUp') target = Math.max(target, interest * 0.23, bubble.lift)
-          if (name === 'browOuterUpRight') target = Math.max(target, interest * 0.26)
-          if (name === 'browOuterUpLeft') target = Math.max(target, idea * 0.48)
-          if (name === 'eyeWideLeft' || name === 'eyeWideRight') {
-            target = Math.max(target, interest * 0.16 * (1 - closedSum * 0.5), bubble.recoil * 0.18)
-          }
-          if (name.startsWith('eyeHappy') || name.startsWith('eyeSleepy') || isBlink) {
-            target *= 1 - 0.84 * bubble.weight
-          }
-          if (isBlink) target = Math.max(target, bubble.blink)
-          if (name === 'eyeSquintLeft') target = Math.max(target, 0.26 * cigar.draw)
-          if (name === 'cheekSquintLeft') target = Math.max(target, 0.23 * cigar.grip + 0.31 * cigar.draw)
-          if (name === 'mouthLeft') target = Math.max(target, 0.15 * cigar.grip + 0.20 * cigar.draw)
-          if (name === 'mouthPucker') target = Math.max(target, 0.16 * cigar.draw)
-          if (name === 'mouthSmileLeft') target = Math.max(target, 0.22 * cigar.grip, 0.24 * interest)
-          if (name === 'mouthSmileRight') target = Math.max(target, 0.09 * cigar.exhale, 0.20 * interest)
-          if (movesMouth && bubble.weight > 0) target = lerp(target, bubble.mouth[name] ?? 0, bubble.weight)
+    for (const { name, bindings, curves } of headRefs.drivers) {
+      let target = activeShapes[name] ?? 0
+      const isBlink = name === 'eyeBlinkLeft' || name === 'eyeBlinkRight'
+      const movesMouth = name.startsWith('mouth') || name.startsWith('jaw') || name.startsWith('speech') ||
+        name === 'tongueOut' || name === 'cheekPuff'
+      if (!speechActive && !isLive) {
+        if (name === 'browInnerUp') target = Math.max(target, interest * 0.23, bubble.lift)
+        if (name === 'browOuterUpRight') target = Math.max(target, interest * 0.26)
+        if (name === 'browOuterUpLeft') target = Math.max(target, idea * 0.48)
+        if (name === 'eyeWideLeft' || name === 'eyeWideRight') {
+          target = Math.max(target, interest * 0.16 * (1 - closedSum * 0.5), bubble.recoil * 0.18)
         }
-        if (speechEyes && name.startsWith('eye')) {
-          target = THREE.MathUtils.lerp(target, isBlink ? speechEyes.blink : 0, speechMix)
-        } else if (!isLive && isBlink) {
-          target = Math.max(target, blinkAmountRef.current)
+        if (name.startsWith('eyeHappy') || name.startsWith('eyeSleepy') || isBlink) {
+          target *= 1 - 0.84 * bubble.weight
         }
-        if (speechEyes && name.startsWith('brow')) {
-          target = THREE.MathUtils.lerp(target, name === 'browInnerUp' ? speechEyes.brow : 0, speechMix)
-        }
-        if (name === 'speechSeal') {
-          target = Math.max(target, restingSeal, gumInflation.current * 0.78, cigar.grip * 0.82)
-        }
-        if (angry > 0.001 && (movesMouth || name.startsWith('brow') || name.startsWith('eye') || name.startsWith('noseSneer'))) {
-          target = lerp(target, isBlink ? blinkAmountRef.current : FOCUSED_ANGER[name] ?? 0, angry)
-        }
-        if (speech && movesMouth) {
-          target = THREE.MathUtils.lerp(target, isSpeechChannel(name) ? speech[name] : 0, speechMix)
-        }
-        if (name === 'jawOpen' && !speech) {
-          const tOut = (activeShapes['tongueOut'] ?? 0) * (1 - bubble.weight) * (1 - angry)
-          if (tOut > 0.05) {
-            target = Math.max(target, tOut * 0.66)
-          }
-        }
-        target = THREE.MathUtils.clamp(target, 0, 1)
-
-        if (!seen.has(name)) {
-          seen.add(name)
-          if (!springs[name]) springs[name] = { val: 0, vel: 0 }
-          if (speech && isSpeechChannel(name)) {
-            // The audio clock already interpolates these weights.
-            springs[name].val = target
-            springs[name].vel = 0
-          } else if (speechEyes && isBlink) {
-            const blink = springs[name]
-            blink.val = THREE.MathUtils.lerp(blink.val, target, Math.min(1, dt * 36))
-            blink.vel = 0
-          } else {
-            stepSpring(springs[name], target, stiffness, damping, dt)
-          }
-        }
-        inf[idx] = THREE.MathUtils.clamp(springs[name].val, 0, 1.06)
+        if (isBlink) target = Math.max(target, bubble.blink)
+        if (name === 'eyeSquintLeft') target = Math.max(target, 0.26 * cigar.draw)
+        if (name === 'cheekSquintLeft') target = Math.max(target, 0.23 * cigar.grip + 0.31 * cigar.draw)
+        if (name === 'mouthLeft') target = Math.max(target, 0.15 * cigar.grip + 0.20 * cigar.draw)
+        if (name === 'mouthPucker') target = Math.max(target, 0.16 * cigar.draw)
+        if (name === 'mouthSmileLeft') target = Math.max(target, 0.22 * cigar.grip, 0.24 * interest)
+        if (name === 'mouthSmileRight') target = Math.max(target, 0.09 * cigar.exhale, 0.20 * interest)
+        if (movesMouth && bubble.weight > 0) target = lerp(target, bubble.mouth[name] ?? 0, bubble.weight)
       }
-      for (const blink of ['eyeBlinkLeft', 'eyeBlinkRight'] as const) {
-        const index = dict[`${blink}Curve`]
-        if (index !== undefined) {
-          const w = THREE.MathUtils.clamp(springs[blink]?.val ?? 0, 0, 1)
-          inf[index] = 4 * w * (1 - w)
+      if (speechEyes && name.startsWith('eye')) {
+        target = THREE.MathUtils.lerp(target, isBlink ? speechEyes.blink : 0, speechMix)
+      } else if (!isLive && isBlink) {
+        target = Math.max(target, blinkAmountRef.current)
+      }
+      if (speechEyes && name.startsWith('brow')) {
+        target = THREE.MathUtils.lerp(target, name === 'browInnerUp' ? speechEyes.brow : 0, speechMix)
+      }
+      if (name === 'speechSeal') {
+        target = Math.max(target, restingSeal, gumInflation.current * 0.78, cigar.grip * 0.82)
+      }
+      if (angry > 0.001 && (movesMouth || name.startsWith('brow') || name.startsWith('eye') || name.startsWith('noseSneer'))) {
+        target = lerp(target, isBlink ? blinkAmountRef.current : FOCUSED_ANGER[name] ?? 0, angry)
+      }
+      if (speech && movesMouth) {
+        target = THREE.MathUtils.lerp(target, isSpeechChannel(name) ? speech[name] : 0, speechMix)
+      }
+      if (name === 'jawOpen' && !speech) {
+        const tOut = (activeShapes['tongueOut'] ?? 0) * (1 - bubble.weight) * (1 - angry)
+        if (tOut > 0.05) {
+          target = Math.max(target, tOut * 0.66)
         }
+      }
+      target = THREE.MathUtils.clamp(target, 0, 1)
+
+      // Start directly in the saved pose. Spring only between subsequent poses.
+      if (!springs[name]) springs[name] = { val: target, vel: 0 }
+      if (isLive || (speech && isSpeechChannel(name))) {
+        // The tracker and audio clock already interpolate these weights.
+        springs[name].val = target
+        springs[name].vel = 0
+      } else if (speechEyes && isBlink) {
+        const blink = springs[name]
+        blink.val = THREE.MathUtils.lerp(blink.val, target, Math.min(1, dt * 36))
+        blink.vel = 0
+      } else {
+        stepSpring(springs[name], target, stiffness, damping, dt)
+      }
+      const value = clamp(springs[name].val, 0, 1.06)
+      for (const { weights, index } of bindings) weights[index] = value
+      if (curves) {
+        const w = Math.min(1, value)
+        for (const { weights, index } of curves) weights[index] = 4 * w * (1 - w)
       }
     }
+    // The tongue pivots down and back with the jaw. Carry the separate
+    // throat lining along so its rim never bisects the tongue on an open vowel.
+    const jawTravel = 0.12 * clamp(springs.jawOpen?.val ?? 0, 0, 1)
+    headRefs.throat?.position.set(0, -jawTravel, -jawTravel)
     for (const { mesh, weights } of accRefs.morphMeshes) {
       if (!mesh.parent?.visible || !mesh.morphTargetInfluences) continue
       for (const [name, index] of weights) {
@@ -1259,16 +812,19 @@ export function FetumojiModel({
       const targetYaw = isLive ? liveHeadRef.current.yaw : manualHead.yaw
       const targetRoll = isLive ? liveHeadRef.current.roll : manualHead.roll
 
-      const hStiff = isLive ? 180 : 145
-      const hDamp = isLive ? 24 : 17.5
+      const orient = (spring: Spring1D, to: number) => {
+        if (!isLive) return stepSpring(spring, to, 145, 17.5, dt)
+        spring.vel = 0
+        return spring.val = to
+      }
       const pitch = lerp(targetPitch, presence?.pitch ?? targetPitch, speechMix) +
         (speech?.jawOpen ?? 0) * 0.039 * speechMix - interest * butterfly.position.y * 0.23 +
         bubble.focus * 0.068 - bubble.recoil * 0.093 + cigar.draw * 0.016 + angry * 0.075 - idea * 0.048
-      const rx = stepSpring(pitchSpring.current, pitch, hStiff, hDamp, dt)
+      const rx = orient(pitchSpring.current, pitch)
       const yaw = lerp(targetYaw, presence?.yaw ?? targetYaw, speechMix) + interest * butterfly.position.x * 0.24 + idea * 0.068
       const roll = lerp(targetRoll, presence?.roll ?? targetRoll, speechMix) + interest * 0.07 + cigar.grip * 0.035
-      const ry = stepSpring(yawSpring.current, yaw, hStiff, hDamp, dt)
-      const rz = stepSpring(rollSpring.current, roll, hStiff, hDamp, dt)
+      const ry = orient(yawSpring.current, yaw)
+      const rz = orient(rollSpring.current, roll)
       headGroupRef.current.rotation.set(rx, ry, rz)
 
       const dvx = (rx - prevHeadRotRef.current.x) / Math.max(0.004, dt)
@@ -1277,7 +833,7 @@ export function FetumojiModel({
       prevHeadRotRef.current = { x: rx, y: ry, z: rz }
 
       const cap = capMotion.current
-      if (cap.headwear !== config.headwear) {
+      if (cap.headwear !== config.headwear && (config.headwear === 'none' || accRefs.softCrowns.length)) {
         cap.headwear = config.headwear
         cap.val = 0.86
         cap.vel = 0
@@ -1329,7 +885,7 @@ export function FetumojiModel({
     for (const eye of [headRefs.eyeLeft, headRefs.eyeRight]) {
       if (eye) {
         const eObj = eye as THREE.Object3D
-        const response = Math.min(1, presence ? delta * 19 : dt * 14)
+        const response = isLive ? 1 : Math.min(1, presence ? delta * 19 : dt * 14)
         const convergence = (eye === headRefs.eyeLeft ? -1 : 1) * bubble.focus * 0.045
         eObj.rotation.y = THREE.MathUtils.lerp(eObj.rotation.y, gazeX * 0.28 + convergence, response)
         eObj.rotation.x = THREE.MathUtils.lerp(eObj.rotation.x, -gazeY * 0.22, response)
@@ -1350,7 +906,7 @@ export function FetumojiModel({
           onShuffle()
         } : undefined}
       />
-      <primitive object={accScene} />
+      {pieces.map(({ scene }) => <primitive key={scene.uuid} object={scene} />)}
       {config.bubbleGum && headRefs.skin && (
         <BubbleGum skin={headRefs.skin} inflation={gumInflation} captureRef={captureRef} />
       )}
@@ -1359,7 +915,7 @@ export function FetumojiModel({
       )}
       <AnimeFxProps
         fxType={config.powerAura && fxType === 'anger' ? 'none' : fxType}
-        visible
+        visible={!isLive}
         triggerCount={presetTriggerCount}
       />
     </group>
@@ -1370,4 +926,4 @@ export function FetumojiModel({
 }
 
 useGLTF.preload(HEAD_MODEL_URL, '/draco/')
-useGLTF.preload(ACCESSORIES_MODEL_URL, '/draco/')
+useTexture.preload('/textures/micro_normal.jpg')

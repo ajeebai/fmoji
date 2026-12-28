@@ -91,7 +91,7 @@ function readLook(value: unknown): LookSnapshot {
     Object.keys(shapes).length === 4 && shapes.cheekPuff === 1 && shapes.mouthPucker === 0.74 &&
     shapes.mouthFunnel === 0.10 && shapes.browOuterUpLeft === 0.24 &&
     head.yaw === 0.10 && head.roll === -0.035 && head.gazeX === -0.14 && head.gazeY === -0.18 && head.pitch === 0
-  const presetId = look.presetId === 'custom' && !fixedBubblePose ? 'custom' : preset?.id ?? 'neutral'
+  const presetId = look.presetId === 'captured' ? 'captured' : look.presetId === 'custom' && !fixedBubblePose ? 'custom' : preset?.id ?? 'neutral'
   const savedHead = fixedBubblePose ? DEFAULT_LOOK.head : head
   const legacyPatchColor = config.eyewear === 'nosePatch' && config.eyewearColor !== DEFAULT_CONFIG.eyewearColor
     ? config.eyewearColor : undefined

@@ -131,6 +131,7 @@ export interface SceneCaptureState {
 }
 
 export interface SceneExporter {
+  recordingCanvas: () => HTMLCanvasElement
   exportPng: (opts?: {
     scale?: number
     dieCutOutline?: boolean

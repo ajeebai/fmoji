@@ -1,5 +1,5 @@
 import { EDITION_LIGHTS } from '../styleCatalog'
-import { Suspense, useEffect, useMemo, useRef, useState } from 'react'
+import { memo, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Canvas, useFrame, useThree } from '@react-three/fiber'
 import { ContactShadows, Environment, Lightformer, OrbitControls } from '@react-three/drei'
 import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib'
@@ -18,8 +18,8 @@ import {
 } from '../types'
 import { applyDieCutStickerOutline, cropProfilePicture } from '../utils/exportStudio'
 import type { SpeechDrive } from '../speech/visemes'
-import { ACCESSORIES_MODEL_URL, FetumojiModel } from './FetumojiModel'
-import { WardrobeThumbnails } from './WardrobeThumbnails'
+import { FetumojiModel } from './FetumojiModel'
+import { useOutfit } from './useOutfit'
 
 interface MemojiSceneProps {
   config: MemojiConfig
@@ -34,6 +34,8 @@ interface MemojiSceneProps {
   cameraView: CameraAnglePreset
   cameraViewTrigger: number
   isLive: boolean
+  capturedPose: boolean
+  reviewing: boolean
   speechRef: React.MutableRefObject<SpeechDrive | null>
   liveShapesRef: React.MutableRefObject<BlendshapeMap>
   liveHeadRef: React.MutableRefObject<HeadTransform>
@@ -43,7 +45,7 @@ interface MemojiSceneProps {
   onSelectTattoo: (id: string | null) => void
   onMoveTattoo: (id: string, anchor: TattooAnchor) => void
   onRegisterExporter: (exporter: SceneExporter) => void
-  onWardrobeThumbnail: (key: string, image: string) => void
+  onReady: (ready: boolean) => void
   onShuffle?: () => void
 }
 
@@ -69,6 +71,7 @@ function CameraAndExportRig({
   pfpCircleRef,
   bgColor,
   powerAura,
+  closeUp,
   captureRef,
   onRegisterExporter,
 }: {
@@ -77,6 +80,7 @@ function CameraAndExportRig({
   pfpCircleRef: React.RefObject<HTMLDivElement> | null
   bgColor: string
   powerAura: boolean
+  closeUp: boolean
   captureRef: React.MutableRefObject<SceneCaptureState>
   onRegisterExporter: (exporter: SceneExporter) => void
 }) {
@@ -94,7 +98,7 @@ function CameraAndExportRig({
       const { width, height } = size
       if (!width || !height) return
       const aspectMargin = Number(getComputedStyle(gl.domElement).getPropertyValue('--avatar-aspect-margin')) || 0.84
-      const studioZoom = Math.min(1, width / (height * aspectMargin)) * (powerAura ? 0.85 : 1)
+      const studioZoom = Math.min(1, width / (height * aspectMargin)) * (powerAura ? 0.85 : closeUp ? 1.13 : 1)
       const circle = pfpCircleRef?.current?.getBoundingClientRect()
       camera.zoom = studioZoom
       if (circle && circle.width > 0) {
@@ -117,10 +121,10 @@ function CameraAndExportRig({
     const observer = new ResizeObserver(applyFraming)
     observer.observe(frame.parentElement ?? frame)
     return () => observer.disconnect()
-  }, [camera, gl, pfpCircleRef, powerAura, size])
+  }, [camera, gl, pfpCircleRef, powerAura, closeUp, size])
 
   useEffect(() => {
-    if (cameraViewTrigger > 0) animGoalRef.current = new THREE.Vector3(...CAMERA_POSITIONS[cameraView])
+    if (cameraViewTrigger !== 0) animGoalRef.current = new THREE.Vector3(...CAMERA_POSITIONS[cameraView])
   }, [cameraView, cameraViewTrigger])
 
   useEffect(() => {
@@ -131,9 +135,14 @@ function CameraAndExportRig({
     const checkReady = () => {
       if (turntableRef.current) throw new Error('Wait for the turntable to finish before exporting.')
       if (!scene.getObjectByName('FetumojiRoot')) throw new Error('The character is still loading. Try again in a moment.')
+      if (scene.getObjectByName('WardrobePending')) throw new Error('Wait for the outfit to finish loading before capturing.')
       if (gl.getContext().isContextLost()) throw new Error('The studio lost its graphics connection. Reload and try again.')
     }
     const exporter: SceneExporter = {
+      recordingCanvas: () => {
+        checkReady()
+        return gl.domElement
+      },
       exportPng: async (opts) => {
         checkReady()
         const prevPR = gl.getPixelRatio()
@@ -390,48 +399,19 @@ function StudioLights({
   )
 }
 
-export function MemojiScene({
-  config,
-  lighting,
-  pfpCircleRef,
-  manualShapes,
-  manualHead,
-  animStyle,
-  fxType,
-  presetTriggerCount,
-  bubbleTriggerCount,
-  cameraView,
-  cameraViewTrigger,
-  isLive,
-  speechRef,
-  liveShapesRef,
-  liveHeadRef,
-  selectedTattooId,
-  isTattooTab,
-  tattooInteraction,
-  onSelectTattoo,
-  onMoveTattoo,
-  onRegisterExporter,
-  onWardrobeThumbnail,
-  onShuffle,
-}: MemojiSceneProps) {
-  const captureRef = useRef<SceneCaptureState>({ freezePose: false, hideTattooGizmo: false })
-  const initialView = useRef(cameraView)
-  const [compact, setCompact] = useState(false)
-  const [envBg, setEnvBg] = useState(config.bgColor)
-  useEffect(() => {
-    const query = window.matchMedia('(max-width: 639px) and (pointer: coarse)')
-    const update = () => setCompact(query.matches)
-    update()
-    query.addEventListener('change', update)
-    return () => query.removeEventListener('change', update)
-  }, [])
+// Cubemap capture and reflection filtering are expensive. Keep the same
+// light formers through hovers, slider updates, and camera status changes.
+const StudioEnvironment = memo(function StudioEnvironment({ bgColor, lighting }: {
+  bgColor: string
+  lighting: LightingPreset
+}) {
+  const [envBg, setEnvBg] = useState(bgColor)
   useEffect(() => {
     const id = window.setTimeout(() => {
-      setEnvBg(config.bgColor)
+      setEnvBg(bgColor)
     }, 90)
     return () => window.clearTimeout(id)
-  }, [config.bgColor])
+  }, [bgColor])
 
   const envMood = useMemo(() => {
     if (lighting === 'warm') {
@@ -459,9 +439,158 @@ export function MemojiScene({
   }, [lighting, envBg])
 
   return (
+    <Environment resolution={256} frames={1} key={`${envBg}_${lighting}`}>
+      <Lightformer
+        form="circle"
+        intensity={11.8}
+        position={[-1.35, 1.35, 4.3]}
+        scale={[1.13, 0.84, 1]}
+        color="#ffffff"
+      />
+      <Lightformer
+        form="circle"
+        intensity={7.0}
+        position={[1.55, 1.85, 4.3]}
+        scale={0.40}
+        color="#ffffff"
+      />
+      <Lightformer
+        form="circle"
+        intensity={4.6}
+        position={[-0.45, -0.95, 4.4]}
+        scale={0.22}
+        color="#eef6ff"
+      />
+      <Lightformer
+        form="rect"
+        intensity={envMood.overhead}
+        position={[0, 5.0, -0.4]}
+        rotation={[Math.PI / 2, 0, 0]}
+        scale={[5, 5, 1]}
+        color={envMood.overheadColor}
+      />
+      <Lightformer
+        form="rect"
+        intensity={envMood.sideL}
+        position={[-4.2, -0.3, -1.1]}
+        rotation={[0, Math.PI / 2, 0]}
+        scale={[5, 4, 1]}
+        color={envMood.sideLColor}
+      />
+      <Lightformer
+        form="rect"
+        intensity={envMood.sideR}
+        position={[4.2, -0.3, -1.1]}
+        rotation={[0, -Math.PI / 2, 0]}
+        scale={[5, 4, 1]}
+        color={envMood.sideRColor}
+      />
+      <Lightformer
+        form="ring"
+        intensity={envMood.ring}
+        position={[0, 1.1, -4.4]}
+        scale={4.5}
+        color={envMood.ringColor}
+      />
+    </Environment>
+  )
+})
+
+// This diffuse shadow sits on the floor. Cache the silhouette instead of
+// redrawing the model and four blur passes on every camera frame.
+const FloorShadow = memo(function FloorShadow() {
+  return (
+    <group name="StudioContactShadow">
+      <ContactShadows position={[0, -1.38, 0]} opacity={0.19} scale={4.2}
+        frames={1} blur={3.2} far={2.7} resolution={256} />
+    </group>
+  )
+})
+
+function PrepareFrame({ pieces, pending, onReady }: {
+  pieces: ReturnType<typeof useOutfit>['pieces']
+  pending: boolean
+  onReady: (ready: boolean) => void
+}) {
+  const { gl, scene, camera } = useThree()
+  const waiting = useRef(true)
+  useLayoutEffect(() => {
+    // Submit shader links together before the first draw waits for any one of them.
+    gl.compile(scene, camera)
+    waiting.current = true
+    onReady(false)
+  }, [gl, scene, camera, pieces, pending, onReady])
+  useFrame(() => {
+    if (pending || !waiting.current) return
+    waiting.current = false
+    onReady(true)
+  })
+  return null
+}
+
+export function MemojiScene({
+  config,
+  lighting,
+  pfpCircleRef,
+  manualShapes,
+  manualHead,
+  animStyle,
+  fxType,
+  presetTriggerCount,
+  bubbleTriggerCount,
+  cameraView,
+  cameraViewTrigger,
+  isLive,
+  capturedPose,
+  reviewing,
+  speechRef,
+  liveShapesRef,
+  liveHeadRef,
+  selectedTattooId,
+  isTattooTab,
+  tattooInteraction,
+  onSelectTattoo,
+  onMoveTattoo,
+  onRegisterExporter,
+  onReady,
+  onShuffle,
+}: MemojiSceneProps) {
+  const outfit = useOutfit(config)
+  const captureRef = useRef<SceneCaptureState>({ freezePose: false, hideTattooGizmo: false })
+  const initialView = useRef(cameraView)
+  // Keep a little more headroom for gear and the high-reaching prop effects.
+  const closeUp = isLive && config.headwear === 'none' && !config.ideaBulb &&
+    !config.powerAura && !config.butterfly
+  const [compact, setCompact] = useState(false)
+  const canvas = useRef<HTMLCanvasElement>(null)
+  const [dpr, setDpr] = useState(1)
+  useEffect(() => {
+    const element = canvas.current
+    if (!element) return
+    const observer = new ResizeObserver(([entry]) => {
+      const { width, height } = entry.contentRect
+      if (!width || !height) return
+      // Budget the interactive preview separately from the 1080 take and still exports.
+      const density = Math.min(window.devicePixelRatio, compact ? 1.5 : 2)
+      const preview = Math.max(1, Math.min(density, Math.sqrt(1_600_000 / (width * height))))
+      setDpr(isLive ? Math.min(2.5, 1080 / width) : preview)
+    })
+    observer.observe(element)
+    return () => observer.disconnect()
+  }, [isLive, compact])
+  useEffect(() => {
+    const query = window.matchMedia('(max-width: 639px) and (pointer: coarse)')
+    const update = () => setCompact(query.matches)
+    update()
+    query.addEventListener('change', update)
+    return () => query.removeEventListener('change', update)
+  }, [])
+  return <>
     <Canvas
       shadows
-      dpr={[1, compact ? 1.5 : 2]}
+      frameloop={reviewing ? 'demand' : 'always'}
+      ref={canvas}
+      dpr={dpr}
       camera={{ position: CAMERA_POSITIONS[initialView.current], fov: 35 }}
       gl={{
         antialias: true,
@@ -475,63 +604,11 @@ export function MemojiScene({
       <StudioLights lighting={lighting} bgColor={config.bgColor} />
 
       <Suspense fallback={null}>
-        <Environment resolution={256} frames={1} key={`${envBg}_${lighting}`}>
-          <Lightformer
-            form="circle"
-            intensity={11.8}
-            position={[-1.35, 1.35, 4.3]}
-            scale={[1.13, 0.84, 1]}
-            color="#ffffff"
-          />
-          <Lightformer
-            form="circle"
-            intensity={7.0}
-            position={[1.55, 1.85, 4.3]}
-            scale={0.40}
-            color="#ffffff"
-          />
-          <Lightformer
-            form="circle"
-            intensity={4.6}
-            position={[-0.45, -0.95, 4.4]}
-            scale={0.22}
-            color="#eef6ff"
-          />
-          <Lightformer
-            form="rect"
-            intensity={envMood.overhead}
-            position={[0, 5.0, -0.4]}
-            rotation={[Math.PI / 2, 0, 0]}
-            scale={[5, 5, 1]}
-            color={envMood.overheadColor}
-          />
-          <Lightformer
-            form="rect"
-            intensity={envMood.sideL}
-            position={[-4.2, -0.3, -1.1]}
-            rotation={[0, Math.PI / 2, 0]}
-            scale={[5, 4, 1]}
-            color={envMood.sideLColor}
-          />
-          <Lightformer
-            form="rect"
-            intensity={envMood.sideR}
-            position={[4.2, -0.3, -1.1]}
-            rotation={[0, -Math.PI / 2, 0]}
-            scale={[5, 4, 1]}
-            color={envMood.sideRColor}
-          />
-          <Lightformer
-            form="ring"
-            intensity={envMood.ring}
-            position={[0, 1.1, -4.4]}
-            scale={4.5}
-            color={envMood.ringColor}
-          />
-        </Environment>
+        <StudioEnvironment bgColor={config.bgColor} lighting={lighting} />
 
-        <WardrobeThumbnails modelUrl={ACCESSORIES_MODEL_URL} onThumbnail={onWardrobeThumbnail} />
+        {outfit.pending && <group name="WardrobePending" />}
         <FetumojiModel
+          pieces={outfit.pieces}
           config={config}
           manualShapes={manualShapes}
           manualHead={manualHead}
@@ -539,10 +616,10 @@ export function MemojiScene({
           fxType={fxType}
           presetTriggerCount={presetTriggerCount}
           bubbleTriggerCount={bubbleTriggerCount}
-          isLive={isLive}
+          isLive={isLive || capturedPose}
           speechRef={speechRef}
-          liveShapesRef={liveShapesRef}
-          liveHeadRef={liveHeadRef}
+          liveShapesRef={isLive ? liveShapesRef : { current: manualShapes }}
+          liveHeadRef={isLive ? liveHeadRef : { current: manualHead }}
           selectedTattooId={selectedTattooId}
           isTattooTab={isTattooTab}
           onSelectTattoo={onSelectTattoo}
@@ -552,11 +629,8 @@ export function MemojiScene({
           captureRef={captureRef}
         />
 
-        {/* Buoyant floating studio shadow well below the chin (generous airy gap above floor!) */}
-        <group name="StudioContactShadow">
-          <ContactShadows position={[0, -1.38, 0]} opacity={0.19} scale={4.2}
-            blur={3.2} far={2.7} resolution={compact ? 256 : 512} />
-        </group>
+        <FloorShadow />
+        <PrepareFrame pieces={outfit.pieces} pending={outfit.pending} onReady={onReady} />
       </Suspense>
 
       <CameraAndExportRig
@@ -565,9 +639,17 @@ export function MemojiScene({
         pfpCircleRef={pfpCircleRef}
         bgColor={config.bgColor}
         powerAura={config.powerAura}
+        closeUp={closeUp}
         captureRef={captureRef}
         onRegisterExporter={onRegisterExporter}
       />
     </Canvas>
-  )
+    {outfit.pending && (
+      <div className="studio-gear-status" role="status">
+        {outfit.failed
+          ? <button onClick={outfit.retry}>Outfit unavailable · Retry</button>
+          : 'Loading outfit…'}
+      </div>
+    )}
+  </>
 }

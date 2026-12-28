@@ -177,22 +177,14 @@ test('live camera recovers from denied permission, waits, tracks and recenters',
       },
     })
   })
-  await page.route('**/node_modules/.vite/deps/@mediapipe_tasks-vision.js*', async (route) => {
+  await page.route('**/src/performance/detector.ts*', async (route) => {
     await route.fulfill({
       contentType: 'text/javascript',
-      body: `
-        export const FilesetResolver = { forVisionTasks: async () => ({}) };
-        export const FaceLandmarker = {
-          createFromOptions: async () => ({
-            close() {},
-            detectForVideo() {
-              return window.testFace ? {
-                faceBlendshapes: [{ categories: [{ categoryName: 'jawOpen', score: 0.65 }] }]
-              } : {};
-            }
-          })
-        };
-      `,
+      body: `export async function createDetector() {
+        return { close() {}, async detect() {
+          return window.testFace ? { scores: { jawOpen: 0.65 } } : null
+        }}
+      }`,
     })
   })
   await page.goto('/')
@@ -501,7 +493,7 @@ test('Y2K Pods migrate to Jewelry and layer with hats, glasses and earrings', as
   await expect(pick('Y2K Pods')).toHaveAttribute('aria-pressed', 'true')
   await expect(pick('Earbud color')).toBeVisible()
   await pick('Y2K Pods').click()
-  await page.waitForFunction(() => window.studioTest.scene.getObjectByName('Acc_Headphones')?.visible === false)
+  await page.waitForFunction(() => !window.studioTest.scene.getObjectByName('Acc_Headphones')?.visible)
   await pick('Y2K Pods').click()
   await pick('Eyewear').click()
   await pick('Aviator').click()
@@ -693,7 +685,7 @@ test('the expanded wardrobe equips real catalog pieces and separates a face tap 
     await expect.poll(savedLighting).toBe(light)
   }
   await pick('Reset').click()
-  for (const [category, count] of [['Outfits', 18], ['Headwear', 18], ['Eyewear', 20], ['Jewelry', 21]] as const) {
+  for (const [category, count] of [['Outfits', 23], ['Headwear', 20], ['Eyewear', 23], ['Jewelry', 22]] as const) {
     await pick(category).click()
     await expect(page.locator('.studio-wardrobe-body .studio-tile')).toHaveCount(count)
   }
@@ -818,6 +810,12 @@ test('tattoo outlines follow the pointer across mirrored stamps and clear off th
   const tattoos = page.getByRole('button', { name: 'Tattoos', exact: true })
   await tattoos.click()
   await page.getByTitle('Add Heart tattoo', { exact: true }).click()
+  // React commits the WebGL scene separately from the wardrobe button.
+  await page.waitForFunction(() => {
+    const { scene, gl } = window.studioTest
+    const skin = scene.getObjectByName('FetumojiHead_1') as Mesh
+    return gl.properties.get(skin.material).uniforms.uTattooCount.value === 2
+  })
   const marks = await page.evaluate(() => {
     const { scene, gl, camera } = window.studioTest
     const skin = scene.getObjectByName('FetumojiHead_1') as Mesh
@@ -911,4 +909,38 @@ test('a continuous cap shell settles and layered eyewear stays seated', async ({
   expect(layered.earCover).toBeGreaterThan(0.025)
   expect(Math.abs(layered.pad - bare.pad)).toBeLessThan(0.004)
   expect(Math.abs(layered.heel - bare.heel)).toBeLessThan(0.005)
+})
+
+test('startup skips wardrobe geometry and late accessories cannot replace the current look', async ({ page }) => {
+  await instrumentScene(page)
+  const requests: string[] = []
+  page.on('request', request => {
+    if (request.url().includes('/models/') || request.url().includes('/tracking/')) {
+      requests.push(new URL(request.url()).pathname)
+    }
+  })
+  let resume!: () => void
+  const hold = new Promise<void>(resolve => { resume = resolve })
+  await page.route('**/models/gear/Acc_Beanie-*.glb', async route => {
+    await hold
+    await route.continue()
+  })
+  await page.goto('/')
+  await waitForModel(page)
+  await expect(page.locator('.studio-tile img').first()).toBeVisible()
+  expect(requests).toEqual(['/models/fetumoji_head.glb'])
+  const pick = (name: string) => page.getByRole('button', { name, exact: true }).click()
+  await pick('Knit Beanie')
+  await expect(page.getByText('Loading outfit…')).toBeVisible()
+  await pick('Halo')
+  await page.waitForFunction(() => window.studioTest.scene.getObjectByName('Acc_Halo')?.visible)
+  const finished = page.waitForResponse('**/models/gear/Acc_Beanie-*.glb')
+  resume()
+  await finished
+  await pick('Knit Beanie')
+  await page.waitForFunction(() => window.studioTest.scene.getObjectByName('Acc_Beanie')?.visible)
+  await pick('Halo')
+  await page.waitForFunction(() => window.studioTest.scene.getObjectByName('Acc_Halo')?.visible)
+  expect(await page.evaluate(() => !!window.studioTest.scene.getObjectByName('Acc_Beanie'))).toBe(false)
+  expect(requests).toHaveLength(3)
 })
